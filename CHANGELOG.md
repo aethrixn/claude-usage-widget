@@ -2,12 +2,24 @@
 
 The version lives in `appVersion` at the top of `ClaudeUsageWidget.swift`; `build.sh` copies it into the app. Releases are tagged `vX.Y.Z` on GitHub, and the widget checks once a day whether a newer one is out.
 
-## Unreleased
+## 1.2.0 — 2026-12-13
+
+### New
+- **Usage by project and model**: a panel section shows where the tokens of the last 7 days went, per project (the folder Claude Code ran in; worktrees count with their repository) or per model. `--dump` prints both.
+- **Settings** behind the gear in the panel header (or right-click → *Settings…*), grouped on cards like System Settings:
+  - *Menu bar*: the session limit, the weekly limit, both or just the icon, and whether to show the number of working sessions, with a live preview of the icon.
+  - *Panel*: put the sections in the order you want by dragging them (or right-click a row → move up / down) and turn off the ones you don't need. The limit rings stay on top.
+  - *General*: notifications, ⌃⌥U, memory widget on desktop, update check, open at login, language.
+  - *Default look* puts the menu bar and the sections back as they were after install.
 
 ### Changed
+- *Open at login* moved from the bottom of the panel to the settings page.
+- Switches use the widget's accent color; the system switch turned grey whenever the panel wasn't the active window, so on and off looked alike.
+- The first launch after the update reads the last 7 days of Claude Code logs once more (the scan cache now also keeps each log's project folder); later launches are fast again.
 - Diagnostics also go to `~/Library/Logs/ClaudeUsage/widget.log`, which anyone can read; `log show` often fails with "Operation not permitted". The log now has the screens (at start and when they change), where the panel opened and whether it really appeared.
 
 ### Fixed
+- ⌃⌥U held a moment too long could open and close the panel several times; one press is now one action until the keys are let go.
 - A panel that is shown but appears on no screen is opened once more under the menu bar instead of leaving you with nothing.
 
 ## 1.1.3 — 2026-12-10

@@ -5,9 +5,10 @@ import UserNotifications
 import ServiceManagement
 import Carbon.HIToolbox
 import os
+import UniformTypeIdentifiers
 
 /// The released version (also written into Info.plist by build.sh) and where releases live.
-let appVersion = "1.1.3"
+let appVersion = "1.2.0"
 let repoSlug = "jandolecekk/claude-usage-widget"
 
 /// Diagnostics: panel open/close, shortcut, limit fetches and main-thread stalls. Never tokens, never session names.
@@ -120,6 +121,14 @@ struct LocalStats {
     var daily: [Int] = Array(repeating: 0, count: 7)   // oldest → today
     var topModel = "—"
     var perSession: [String: Int] = [:]   // sessionId → tokens in last 7 days (incl. subagents)
+    var byProject: [Share] = []   // last 7 days, largest first
+    var byModel: [Share] = []
+}
+
+/// Tokens of one project or model over the last 7 days.
+struct Share: Identifiable {
+    let id: String   // the name shown
+    let tokens: Int
 }
 
 struct SubagentInfo: Identifiable {
@@ -471,6 +480,48 @@ final class UsageStore: ObservableObject {
     }
     @Published var hotKeyTaken = false   // another app owns ⌃⌥U
 
+    // Appearance, set on the panel's settings page.
+    /// What the menu bar shows next to the icon: "session", "weekly", "both" or "icon" (nothing).
+    @Published var menuBarShows = UserDefaults.standard.string(forKey: "menuBarShows") ?? "session" {
+        didSet { UserDefaults.standard.set(menuBarShows, forKey: "menuBarShows") }
+    }
+    @Published var menuBarBusy = UserDefaults.standard.object(forKey: "menuBarBusy") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(menuBarBusy, forKey: "menuBarBusy") }
+    }
+    /// Panel sections the user turned off (PanelSection raw values).
+    @Published var hiddenSections = Set(UserDefaults.standard.stringArray(forKey: "hiddenSections") ?? []) {
+        didSet { UserDefaults.standard.set(hiddenSections.sorted(), forKey: "hiddenSections") }
+    }
+    func shows(_ s: PanelSection) -> Bool { !hiddenSections.contains(s.rawValue) }
+    /// The order of the panel sections under the limit rings. Saved names the app no longer knows are
+    /// dropped; sections added in a newer version join at their default place.
+    @Published var sectionOrder = UsageStore.savedOrder() {
+        didSet { UserDefaults.standard.set(sectionOrder.map(\.rawValue), forKey: "sectionOrder") }
+    }
+    static func savedOrder() -> [PanelSection] {
+        let saved = (UserDefaults.standard.stringArray(forKey: "sectionOrder") ?? []).compactMap(PanelSection.init(rawValue:))
+        var out = saved
+        for (i, sec) in PanelSection.allCases.enumerated() where !out.contains(sec) { out.insert(sec, at: min(i, out.count)) }
+        return out
+    }
+    func move(_ sec: PanelSection, to index: Int) {
+        guard let from = sectionOrder.firstIndex(of: sec) else { return }
+        var o = sectionOrder; o.remove(at: from); o.insert(sec, at: max(0, min(index, o.count))); sectionOrder = o
+    }
+    var appearanceIsDefault: Bool {
+        sectionOrder == PanelSection.allCases && hiddenSections.isEmpty && menuBarShows == "session" && menuBarBusy
+    }
+    func resetAppearance() {
+        sectionOrder = PanelSection.allCases; hiddenSections = []; menuBarShows = "session"; menuBarBusy = true
+    }
+    @Published var breakdownByModel = UserDefaults.standard.bool(forKey: "breakdownByModel") {
+        didSet { UserDefaults.standard.set(breakdownByModel, forKey: "breakdownByModel") }
+    }
+    @Published var settingsOpen = false {
+        didSet { if !settingsOpen { draggingSection = nil } }   // a drag dropped outside the list leaves no row marked
+    }
+    @Published var draggingSection: PanelSection?   // the section being dragged on the settings page
+
     @Published var checkUpdates = UserDefaults.standard.object(forKey: "checkUpdates") as? Bool ?? true {
         didSet { UserDefaults.standard.set(checkUpdates, forKey: "checkUpdates"); if checkUpdates { checkForUpdate(force: true) } else { newRelease = nil } }
     }
@@ -694,6 +745,11 @@ final class UsageStore: ObservableObject {
         l.daily = [96, 141, 12, 0, 118, 163, 84].map { $0 * 1_000_000 }
         l.weekTokens = l.daily.reduce(0, +)
         l.topModel = "Opus 5.5"
+        l.byProject = [Share(id: "storefront", tokens: 312_000_000), Share(id: "gateway", tokens: 201_000_000),
+                       Share(id: "docs", tokens: 46_000_000), Share(id: "design-system", tokens: 28_000_000),
+                       Share(id: "scratch", tokens: 17_000_000), Share(id: "~", tokens: 10_000_000)]
+        l.byModel = [Share(id: "Opus 5.5", tokens: 431_000_000), Share(id: "Sonnet 5.5", tokens: 158_000_000),
+                     Share(id: "Haiku 5.5", tokens: 25_000_000)]
         local = l
 
         func sub(_ d: String, _ m: String, mins: Double, running: Bool, tok: Int, tools: Int) -> SubagentInfo {
@@ -952,6 +1008,7 @@ enum LocalScanner {
         var offset: UInt64 = 0
         var created: Date?       // a log replaced by another of the same or larger size is read again
         var entries: [Entry] = []
+        var cwd: String?         // the folder Claude Code ran in (first logged reply), for usage per project
     }
 
     nonisolated(unsafe) private static var files: [String: FileState] = [:]
@@ -962,7 +1019,7 @@ enum LocalScanner {
     /// ran instead of the whole week. Same data as the logs (session ids, models, token counts), local only.
     private static let cacheURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("ClaudeUsage/log-scan-cache.plist")
-    private static let cacheFormat = 1
+    private static let cacheFormat = 2   // 2: FileState.cwd
 
     private struct Cache: Codable { let format: Int; let files: [String: FileState] }
 
@@ -1014,9 +1071,17 @@ enum LocalScanner {
 
         var s = LocalStats()
         var seen = Set<String>(), sessions = Set<String>(), models: [String: Int] = [:]
+        let projectOf = projectPaths(order: order, root: root)
+        let depth = root.standardizedFileURL.pathComponents.count
+        var weekProjects: [String: Int] = [:], weekModels: [String: Int] = [:]
         for path in order {
+            let comps = URL(fileURLWithPath: path).pathComponents
+            let dir = comps.count > depth ? comps[depth] : "?"
+            let project = projectOf[dir] ?? dir
             for e in files[path]?.entries ?? [] {
                 if !e.key.isEmpty, !seen.insert(e.key).inserted { continue }
+                weekProjects[project, default: 0] += e.total
+                if let m = e.model, !m.hasPrefix("<") { weekModels[prettyModel(m), default: 0] += e.total }
                 let day = cal.dateComponents([.day], from: weekStart, to: cal.startOfDay(for: e.date)).day ?? 0
                 if (0..<7).contains(day) { s.daily[day] += e.total }
                 s.weekTokens += e.total
@@ -1029,6 +1094,10 @@ enum LocalScanner {
             }
         }
         s.todaySessions = sessions.count
+        let names = projectNames(Set(weekProjects.keys))
+        s.byProject = weekProjects.filter { $0.value > 0 }
+            .map { Share(id: names[$0.key] ?? $0.key, tokens: $0.value) }.sorted { $0.tokens > $1.tokens }
+        s.byModel = weekModels.filter { $0.value > 0 }.map { Share(id: $0.key, tokens: $0.value) }.sorted { $0.tokens > $1.tokens }
         if let top = models.max(by: { $0.value < $1.value })?.key {
             s.topModel = prettyModel(top)
         }
@@ -1046,6 +1115,7 @@ enum LocalScanner {
         st.offset += UInt64(chunk.count)
         guard let text = String(data: chunk, encoding: .utf8) else { return }
         var parsed: [Entry] = []
+        var cwd = st.cwd
         text.enumerateLines { line, _ in
             guard line.contains("\"type\":\"assistant\""), line.contains("\"usage\""),
                   let d = line.data(using: .utf8),
@@ -1053,6 +1123,7 @@ enum LocalScanner {
                   let ts = o["timestamp"] as? String, let date = iso.date(from: ts),
                   let msg = o["message"] as? [String: Any], let u = msg["usage"] as? [String: Any] else { return }
             func n(_ k: String) -> Int { (u[k] as? NSNumber)?.intValue ?? 0 }
+            if cwd == nil { cwd = o["cwd"] as? String }
             let out = n("output_tokens")
             parsed.append(Entry(key: (o["requestId"] as? String ?? "") + (msg["id"] as? String ?? ""),
                                     date: date, session: o["sessionId"] as? String, model: msg["model"] as? String,
@@ -1060,6 +1131,37 @@ enum LocalScanner {
                                     output: out))
         }
         st.entries += parsed
+        st.cwd = cwd
+    }
+
+    /// Project names for the log folders under ~/.claude/projects (one folder per directory Claude Code
+    /// was started in, named after its path with / and . turned into -). The real path comes from the
+    /// logs themselves; worktrees under <repo>/.claude/worktrees count as their repository.
+    static func projectPaths(order: [String], root: URL) -> [String: String] {
+        let depth = root.standardizedFileURL.pathComponents.count
+        var exact: [String: String] = [:], first: [String: String] = [:]
+        for path in order {
+            let comps = URL(fileURLWithPath: path).pathComponents
+            guard comps.count > depth, let cwd = files[path]?.cwd else { continue }
+            let dir = comps[depth]
+            if SessionScanner.projectDir(for: cwd) == dir { exact[dir] = cwd } else if first[dir] == nil { first[dir] = cwd }
+        }
+        return first.merging(exact) { $1 }.mapValues { cwd in
+            if let r = cwd.range(of: "/.claude/worktrees/") { return String(cwd[..<r.lowerBound]) }
+            return cwd
+        }
+    }
+
+    /// Short, unique names: the folder name, or parent/folder when two projects share a folder name.
+    static func projectNames(_ paths: Set<String>) -> [String: String] {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        func last(_ p: String, _ n: Int) -> String {
+            if p == home { return "~" }
+            guard p.hasPrefix("/") else { return p }   // no path in the logs: the folder's own name
+            return URL(fileURLWithPath: p).pathComponents.filter { $0 != "/" }.suffix(n).joined(separator: "/")
+        }
+        let counts = Dictionary(grouping: paths, by: { last($0, 1) }).mapValues(\.count)
+        return Dictionary(uniqueKeysWithValues: paths.map { ($0, counts[last($0, 1), default: 0] > 1 ? last($0, 2) : last($0, 1)) })
     }
 }
 
@@ -1084,6 +1186,55 @@ func resetText(_ d: Date?) -> String {
     }
     let f = DateFormatter(); f.locale = Locale(identifier: Lang.english ? "en_US" : "cs_CZ"); f.dateFormat = "EEE H:mm"
     return tr("reset ", "resets ") + f.string(from: d)
+}
+
+extension String { var nonEmpty: String? { isEmpty ? nil : self } }
+
+/// One piece of the menu bar text next to the ✳ icon. The status item and the preview on the settings
+/// page draw the same pieces, so the preview is always what you get.
+struct MenuBarPart {
+    enum Kind { case text, mark, dot }   // digits, the small ▲ memory mark, the ● of working sessions
+    let text: String
+    let color: NSColor
+    var kind = Kind.text
+}
+
+extension UsageStore {
+    var menuBarParts: [MenuBarPart] {
+        let session = limits.first { $0.id.hasSuffix("session") }
+        let weekly = limits.first { $0.id.hasSuffix("weekly_all") }
+        let stale = error != nil
+        func color(_ item: LimitItem?) -> NSColor {
+            if stale { return .tertiaryLabelColor }
+            if let p = item?.percent, p >= 70 { return NSColor(usageColor(p)) }
+            return .labelColor
+        }
+        func number(_ item: LimitItem?) -> String { item.map { "\(Int($0.percent))" } ?? "–" }
+        let mark = stale ? "?" : ""
+        var out: [MenuBarPart] = []
+        switch menuBarShows {
+        case "icon":
+            if stale { out.append(MenuBarPart(text: " ?", color: .tertiaryLabelColor)) }
+        case "weekly":
+            out.append(MenuBarPart(text: " " + number(weekly) + "%" + mark, color: color(weekly)))
+        case "both":
+            out.append(MenuBarPart(text: " " + number(session), color: color(session)))
+            out.append(MenuBarPart(text: " · ", color: .tertiaryLabelColor))
+            out.append(MenuBarPart(text: number(weekly) + "%" + mark, color: color(weekly)))
+        default:
+            out.append(MenuBarPart(text: " " + number(session) + "%" + mark, color: color(session)))
+        }
+        if mem.pressure >= 2 {
+            out.append(MenuBarPart(text: " ▲", color: mem.pressure >= 4 ? .systemRed : .systemOrange, kind: .mark))
+        }
+        if tips.contains(where: \.urgent) { out.append(MenuBarPart(text: " ⚠︎", color: .systemOrange)) }
+        let busy = menuBarBusy ? sessions.filter { $0.status != "idle" }.count : 0
+        if busy > 0 {
+            out.append(MenuBarPart(text: " ●", color: .systemGreen, kind: .dot))
+            out.append(MenuBarPart(text: "\(busy)", color: .labelColor))
+        }
+        return out
+    }
 }
 
 func capFirst(_ s: String) -> String { s.prefix(1).uppercased() + s.dropFirst() }
@@ -1266,25 +1417,6 @@ struct UpdateBanner: View {
         }
         .padding(8)
         .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-    }
-}
-
-struct LoginItemRow: View {
-    @ObservedObject var store: UsageStore
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Toggle(tr("Spouštět po přihlášení", "Open at login"),
-                   isOn: Binding(get: { store.launchAtLogin }, set: { store.setLaunchAtLogin($0) }))
-                .toggleStyle(.switch).controlSize(.mini).font(.system(size: 10.5))
-            if store.loginNeedsApproval {
-                Button(tr("Povol v Nastavení → Položky po přihlášení", "Allow it in Settings → Login Items")) {
-                    SMAppService.openSystemSettingsLoginItems()
-                }.buttonStyle(.plain).font(.system(size: 10)).foregroundStyle(.orange)
-            }
-            if let e = store.loginError {
-                Text(e).font(.system(size: 10)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-            }
-        }
     }
 }
 
@@ -1552,8 +1684,11 @@ struct MemorySection: View {
                     }.buttonStyle(.plain).font(.system(size: 9.5)).foregroundStyle(usageColor(0))
                 }
             }
-            Toggle(tr("Widget paměti na ploše", "Memory widget on desktop"), isOn: $store.memDesktop)
-                .toggleStyle(.switch).controlSize(.mini).font(.system(size: 10.5))
+            HStack {
+                Text(tr("Widget paměti na ploše", "Memory widget on desktop"))
+                Spacer()
+                MiniSwitch(on: $store.memDesktop, label: tr("Widget paměti na ploše", "Memory widget on desktop"))
+            }.font(.system(size: 10.5))
         }
     }
 
@@ -1621,7 +1756,7 @@ struct TipsSection: View {
     let tips: [Tip]
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(tr("DOPORUČENÍ", "TIPS")).font(.system(size: 9.5, weight: .semibold)).kerning(0.8).opacity(0.55)
+            SectionTitle(text: tr("DOPORUČENÍ", "TIPS"))
             ForEach(tips) { t in
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: t.icon).font(.system(size: 11))
@@ -1740,6 +1875,387 @@ struct SessionsSection: View {
     }
 }
 
+/// Panel sections that can be turned off on the settings page. The rings are always shown.
+enum PanelSection: String, CaseIterable, Identifiable {
+    case weekChart, modelLimits, today, breakdown, tips, sessions, memory
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .weekChart: return tr("Průběh týdne", "Week progress")
+        case .modelLimits: return tr("Limity po modelech", "Limits per model")
+        case .today: return tr("Claude Code dnes", "Claude Code today")
+        case .breakdown: return tr("Projekty a modely", "Projects and models")
+        case .tips: return tr("Doporučení", "Tips")
+        case .sessions: return "Sessions"
+        case .memory: return tr("Paměť Macu", "Mac memory")
+        }
+    }
+    var icon: String {
+        switch self {
+        case .weekChart: return "chart.line.uptrend.xyaxis"
+        case .modelLimits: return "gauge.with.dots.needle.67percent"
+        case .today: return "terminal.fill"
+        case .breakdown: return "chart.bar.fill"
+        case .tips: return "lightbulb.fill"
+        case .sessions: return "rectangle.stack.fill"
+        case .memory: return "memorychip.fill"
+        }
+    }
+    var tint: Color {
+        switch self {
+        case .weekChart: return usageColor(0)
+        case .modelLimits: return .orange
+        case .today: return Color(white: 0.45)
+        case .breakdown: return .blue
+        case .tips: return .yellow
+        case .sessions: return .green
+        case .memory: return .purple
+        }
+    }
+    /// Week progress and per-model limits belong to the rings: no divider between them.
+    var isLimitDetail: Bool { self == .weekChart || self == .modelLimits }
+}
+
+struct TodaySection: View {
+    let local: LocalStats
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionTitle(text: tr("CLAUDE CODE · DNES", "CLAUDE CODE · TODAY"))
+            HStack {
+                Stat(value: compact(local.todayTokens), label: tr("tokenů", "tokens"))
+                Stat(value: compact(local.todayOutput), label: "output")
+                Stat(value: "\(local.todayMessages)", label: tr("odpovědí", "replies"))
+                Stat(value: "\(local.todaySessions)", label: "sessions")
+            }
+            HStack(alignment: .bottom, spacing: 12) {
+                Sparkline(values: local.daily)
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text(compact(local.weekTokens)).font(.system(size: 13, weight: .semibold, design: .rounded))
+                    Text(tr("7 dní", "7 days")).font(.system(size: 10)).opacity(0.6)
+                }
+            }
+        }
+    }
+}
+
+struct SectionTitle: View {
+    let text: String
+    var body: some View { Text(text).font(.system(size: 9.5, weight: .semibold)).kerning(0.8).opacity(0.55) }
+}
+
+/// Where the tokens of the last 7 days went: per project (the folder Claude Code ran in) or per model.
+struct BreakdownSection: View {
+    @ObservedObject var store: UsageStore
+    static let rows = 5
+    var body: some View {
+        let all = store.breakdownByModel ? store.local.byModel : store.local.byProject
+        let total = max(all.reduce(0) { $0 + $1.tokens }, 1)
+        let shown = all.count > Self.rows ? Array(all.prefix(Self.rows - 1)) : all
+        let rest = all.dropFirst(shown.count)
+        let rows = shown + (rest.isEmpty ? [] : [Share(id: tr("ostatní (\(rest.count))", "other (\(rest.count))"), tokens: rest.reduce(0) { $0 + $1.tokens })])
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                SectionTitle(text: tr("SPOTŘEBA · 7 DNÍ", "USAGE · 7 DAYS"))
+                Spacer()
+                Picker("", selection: $store.breakdownByModel) {
+                    Text(tr("Projekty", "Projects")).tag(false)
+                    Text(tr("Modely", "Models")).tag(true)
+                }.pickerStyle(.segmented).labelsHidden().controlSize(.mini).fixedSize()
+            }
+            if rows.isEmpty {
+                Text(tr("Za posledních 7 dní žádné záznamy z Claude Code.", "No Claude Code activity in the last 7 days."))
+                    .font(.system(size: 11)).opacity(0.6)
+            }
+            ForEach(Array(rows.enumerated()), id: \.offset) { i, r in
+                let share = Double(r.tokens) / Double(total)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(r.id).font(.system(size: 11.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 4)
+                        Text(compact(r.tokens)).font(.system(size: 10.5)).opacity(0.6)
+                        Text("\(Int((share * 100).rounded())) %").font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            .frame(minWidth: 34, alignment: .trailing)
+                    }
+                    GeometryReader { g in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.primary.opacity(0.12))
+                            Capsule().fill(i == 0 ? AnyShapeStyle(usageColor(0).gradient) : AnyShapeStyle(Color.primary.opacity(0.35)))
+                                .frame(width: max(4, g.size.width * share))
+                        }
+                    }.frame(height: 4)
+                }
+            }
+        }
+    }
+}
+
+/// A small colored square with a white symbol, as in System Settings.
+struct IconTile: View {
+    let symbol: String, tint: Color
+    var body: some View {
+        Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
+            .frame(width: 20, height: 20)
+            .background(tint.gradient, in: RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+    }
+}
+
+/// A group of settings rows on a soft rounded card.
+struct SettingsCard<Content: View>: View {
+    @ViewBuilder let content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) { content }
+            .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
+    }
+}
+
+struct RowDivider: View {
+    var body: some View { Divider().overlay(Color.primary.opacity(0.08)).padding(.leading, 40) }
+}
+
+/// One settings row: icon, title (and an optional note), and its control on the right.
+struct SettingsRow<Control: View>: View {
+    let symbol: String, tint: Color, title: String
+    var note: String? = nil
+    @ViewBuilder let control: Control
+    var body: some View {
+        HStack(spacing: 10) {
+            IconTile(symbol: symbol, tint: tint)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.system(size: 12))
+                if let note { Text(note).font(.system(size: 10)).opacity(0.55).fixedSize(horizontal: false, vertical: true) }
+            }
+            Spacer(minLength: 8)
+            control
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A switch in the widget's own accent color. The system switch turns grey whenever the panel isn't
+/// the key window (most of the time for a menu bar panel), so on and off looked almost the same.
+struct MiniSwitch: View {
+    let on: Binding<Bool>
+    var label = ""
+    @Environment(\.isEnabled) private var enabled
+    var body: some View {
+        let isOn = on.wrappedValue
+        Button { withAnimation(.snappy(duration: 0.2)) { on.wrappedValue.toggle() } } label: {
+            ZStack(alignment: isOn ? .trailing : .leading) {
+                Capsule().fill(isOn ? AnyShapeStyle(usageColor(0).gradient) : AnyShapeStyle(Color.primary.opacity(0.2)))
+                Circle().fill(.white).shadow(color: .black.opacity(0.25), radius: 1, y: 0.5).padding(2)
+            }
+            .frame(width: 30, height: 17)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.4)
+        .accessibilityLabel(label)
+        .accessibilityValue(isOn ? tr("zapnuto", "on") : tr("vypnuto", "off"))
+    }
+}
+
+/// What the menu bar will show, drawn from the same pieces as the real status item.
+struct MenuBarPreview: View {
+    @ObservedObject var store: UsageStore
+    var body: some View {
+        let parts = store.menuBarParts
+        HStack(spacing: 10) {
+            Spacer()
+            HStack(spacing: 0) {
+                Image(systemName: "sparkle").font(.system(size: 11.5, weight: .semibold))
+                ForEach(Array(parts.enumerated()), id: \.offset) { _, p in
+                    Text(p.text)
+                        .font(p.kind == .text ? .system(size: 12, weight: .medium).monospacedDigit() : .system(size: p.kind == .dot ? 7 : 8))
+                        .baselineOffset(p.kind == .text ? 0 : 1.5)
+                        .foregroundStyle(Color(nsColor: p.color))
+                }
+            }
+            .padding(.horizontal, 7).padding(.vertical, 2.5)
+            .background(Color.primary.opacity(0.14), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            Image(systemName: "wifi").font(.system(size: 11, weight: .semibold)).opacity(0.45)
+            Text(Date().formatted(date: .omitted, time: .shortened)).font(.system(size: 11.5, weight: .medium)).opacity(0.45)
+        }
+        .padding(.horizontal, 10).frame(height: 30)
+        .background(Color.primary.opacity(0.05))
+        .animation(.snappy, value: store.menuBarShows)
+    }
+}
+
+/// Live reordering: the dragged section takes the place of the row under the pointer.
+struct SectionDropDelegate: DropDelegate {
+    let target: PanelSection
+    let store: UsageStore
+    func dropEntered(info: DropInfo) {
+        guard let dragged = store.draggingSection, dragged != target,
+              let to = store.sectionOrder.firstIndex(of: target) else { return }
+        withAnimation(.snappy) { store.move(dragged, to: to) }
+    }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+    func performDrop(info: DropInfo) -> Bool { store.draggingSection = nil; return true }
+}
+
+/// The panel sections in their order: drag the handle to move one, switch to show or hide it.
+struct SectionOrderList: View {
+    @ObservedObject var store: UsageStore
+    var body: some View {
+        SettingsCard {
+            ForEach(Array(store.sectionOrder.enumerated()), id: \.element) { i, sec in
+                if i > 0 { RowDivider() }
+                let on = store.shows(sec)
+                HStack(spacing: 10) {
+                    Image(systemName: "line.3.horizontal").font(.system(size: 11, weight: .semibold)).opacity(0.35)
+                        .frame(width: 14)
+                    IconTile(symbol: sec.icon, tint: sec.tint).saturation(on ? 1 : 0).opacity(on ? 1 : 0.6)
+                    Text(sec.title).font(.system(size: 12)).opacity(on ? 1 : 0.55).lineLimit(1)
+                    Spacer(minLength: 8)
+                    MiniSwitch(on: Binding(get: { store.shows(sec) }, set: { v in
+                        withAnimation(.snappy) { if v { store.hiddenSections.remove(sec.rawValue) } else { store.hiddenSections.insert(sec.rawValue) } }
+                    }), label: sec.title)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 7)
+                .background(store.draggingSection == sec ? Color.primary.opacity(0.1) : .clear)
+                .contentShape(Rectangle())
+                .onDrag {
+                    store.draggingSection = sec
+                    return NSItemProvider(object: sec.rawValue as NSString)
+                }
+                .onDrop(of: [.text], delegate: SectionDropDelegate(target: sec, store: store))
+                .contextMenu {
+                    Button(tr("Posunout nahoru", "Move up")) { withAnimation(.snappy) { store.move(sec, to: i - 1) } }.disabled(i == 0)
+                    Button(tr("Posunout dolů", "Move down")) { withAnimation(.snappy) { store.move(sec, to: i + 1) } }.disabled(i == store.sectionOrder.count - 1)
+                    Divider()
+                    Button(tr("Na začátek", "Move to top")) { withAnimation(.snappy) { store.move(sec, to: 0) } }.disabled(i == 0)
+                    Button(tr("Na konec", "Move to bottom")) { withAnimation(.snappy) { store.move(sec, to: store.sectionOrder.count) } }.disabled(i == store.sectionOrder.count - 1)
+                }
+            }
+        }
+        // a drag that ends outside the list (or is cancelled) leaves no row highlighted
+        .onDrop(of: [.text], isTargeted: nil) { _ in store.draggingSection = nil; return true }
+    }
+}
+
+/// The panel's settings page (gear in the header): what the menu bar shows, which sections the panel
+/// shows and in what order, and the switches that also live in the right-click menu.
+struct SettingsView: View {
+    @ObservedObject var store: UsageStore
+    var popover: Bool
+
+    func groupTitle(_ text: String, _ hint: String? = nil) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            SectionTitle(text: text)
+            Spacer()
+            if let hint { Text(hint).font(.system(size: 10)).opacity(0.45) }
+        }.padding(.horizontal, 4)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if popover {
+                groupTitle("MENU BAR")
+                SettingsCard {
+                    MenuBarPreview(store: store)
+                        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12, style: .continuous))
+                    VStack(alignment: .leading, spacing: 6) {
+                        Picker("", selection: $store.menuBarShows) {
+                            Text("Session").tag("session")
+                            Text(tr("Týden", "Week")).tag("weekly")
+                            Text(tr("Obojí", "Both")).tag("both")
+                            Text(tr("Ikona", "Icon")).tag("icon")
+                        }.pickerStyle(.segmented).labelsHidden().controlSize(.small).frame(maxWidth: .infinity)
+                        Text(menuBarHint).font(.system(size: 10)).opacity(0.55).fixedSize(horizontal: false, vertical: true)
+                    }.padding(.horizontal, 10).padding(.vertical, 8)
+                    RowDivider()
+                    SettingsRow(symbol: "bolt.fill", tint: .green, title: tr("Pracující sessions", "Working sessions"),
+                                note: tr("Počet za ikonou: ●2", "Count after the icon: ●2")) {
+                        MiniSwitch(on: $store.menuBarBusy)
+                    }
+                }
+                Spacer().frame(height: 8)
+            }
+
+            groupTitle(tr("PANEL", "PANEL"), tr("přetáhni ☰ pro pořadí", "drag ☰ to reorder"))
+            SectionOrderList(store: store)
+            Text(tr("Kroužky limitů jsou vždy nahoře.", "The limit rings always stay on top."))
+                .font(.system(size: 10)).opacity(0.45).padding(.horizontal, 4)
+            Spacer().frame(height: 8)
+
+            groupTitle(tr("OBECNÉ", "GENERAL"))
+            SettingsCard {
+                SettingsRow(symbol: "bell.fill", tint: .red, title: tr("Notifikace", "Notifications")) {
+                    MiniSwitch(on: $store.notificationsOn)
+                }
+                if popover {
+                    RowDivider()
+                    SettingsRow(symbol: "command", tint: Color(white: 0.45), title: tr("Zkratka ⌃⌥U", "Shortcut ⌃⌥U"),
+                                note: store.hotKeyTaken ? tr("Obsazená jinou aplikací", "Taken by another app") : tr("Otevře panel odkudkoli", "Opens the panel from anywhere")) {
+                        MiniSwitch(on: $store.hotKeyOn).disabled(store.hotKeyTaken)
+                    }
+                }
+                RowDivider()
+                SettingsRow(symbol: "macwindow", tint: .purple, title: tr("Paměť na ploše", "Memory on desktop"),
+                            note: tr("Malá karta s pamětí Macu", "A small card with Mac memory")) {
+                    MiniSwitch(on: $store.memDesktop)
+                }
+                RowDivider()
+                SettingsRow(symbol: "arrow.down.circle.fill", tint: .blue, title: tr("Kontrolovat aktualizace", "Check for updates"),
+                            note: tr("Jednou denně na GitHubu", "Once a day on GitHub")) {
+                    MiniSwitch(on: $store.checkUpdates)
+                }
+                if popover {
+                    RowDivider()
+                    SettingsRow(symbol: "power", tint: .green, title: tr("Spouštět po přihlášení", "Open at login")) {
+                        MiniSwitch(on: Binding(get: { store.launchAtLogin }, set: { store.setLaunchAtLogin($0) }))
+                    }
+                    if store.loginNeedsApproval || store.loginError != nil {
+                        VStack(alignment: .leading, spacing: 3) {
+                            if store.loginNeedsApproval {
+                                Button(tr("Povol v Nastavení → Položky po přihlášení", "Allow it in Settings → Login Items")) {
+                                    SMAppService.openSystemSettingsLoginItems()
+                                }.buttonStyle(.plain).font(.system(size: 10)).foregroundStyle(.orange)
+                            }
+                            if let e = store.loginError {
+                                Text(e).font(.system(size: 10)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }.padding(.leading, 40).padding(.bottom, 7)
+                    }
+                }
+                RowDivider()
+                SettingsRow(symbol: "globe", tint: .teal, title: tr("Jazyk", "Language")) {
+                    Picker("", selection: $store.english) {
+                        Text("Čeština").tag(false)
+                        Text("English").tag(true)
+                    }.pickerStyle(.segmented).labelsHidden().controlSize(.mini).fixedSize()
+                }
+            }
+
+            HStack {
+                Button {
+                    withAnimation(.snappy) { store.resetAppearance() }
+                } label: {
+                    Label(tr("Výchozí vzhled", "Default look"), systemImage: "arrow.counterclockwise")
+                        .font(.system(size: 10.5, weight: .medium))
+                }
+                .buttonStyle(.plain).foregroundStyle(usageColor(0))
+                .opacity(store.appearanceIsDefault ? 0 : 1).disabled(store.appearanceIsDefault)
+                .help(tr("Menu bar, pořadí a viditelnost sekcí jako po instalaci", "Menu bar, section order and visibility as after install"))
+                Spacer()
+                Text("Claude usage widget \(appVersion)").font(.system(size: 10)).opacity(0.45)
+            }.padding(.horizontal, 4).padding(.top, 6)
+        }
+    }
+
+    var menuBarHint: String {
+        switch store.menuBarShows {
+        case "weekly": return tr("Týdenní limit v %.", "The weekly limit in %.")
+        case "both": return tr("Session a týdenní limit v %.", "The session and the weekly limit in %.")
+        case "icon": return tr("Jen ikona. Varování (▲ paměť, ⚠︎ limit) se ukážou i tak.", "Just the icon. Warnings (▲ memory, ⚠︎ limit) still show.")
+        default: return tr("5hodinový session limit v %.", "The 5-hour session limit in %.")
+        }
+    }
+}
+
 struct CardBackground: ViewModifier {
     let popover: Bool
     func body(content: Content) -> some View {
@@ -1772,11 +2288,43 @@ struct WidgetView: View {
         }
     }
 
+    @ViewBuilder func section(_ sec: PanelSection, rings: [LimitItem], bars: [LimitItem]) -> some View {
+        switch sec {
+        case .weekChart:
+            if let week = rings.first(where: { $0.id.hasSuffix("weekly_all") }) { WeekChart(item: week) }
+        case .modelLimits:
+            VStack(spacing: 10) { ForEach(bars) { Bar(item: $0, showForecast: store.error == nil) } }.opacity(store.error == nil ? 1 : 0.4)
+        case .today:
+            TodaySection(local: store.local)
+        case .breakdown:
+            BreakdownSection(store: store)
+        case .tips:
+            TipsSection(tips: store.tips)
+        case .sessions:
+            SessionsSection(store: store)
+        case .memory:
+            MemorySection(store: store)
+        }
+    }
+
     @ViewBuilder var panel: some View {
         let rings = store.limits.filter { $0.id.hasSuffix("session") || $0.id.hasSuffix("weekly_all") }
         let bars = store.limits.filter { !rings.map(\.id).contains($0.id) }
 
         VStack(alignment: .leading, spacing: 16) {
+            if store.settingsOpen {
+                HStack(spacing: 8) {
+                    Button { withAnimation(.snappy) { store.settingsOpen = false } } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "chevron.left").font(.system(size: 12, weight: .bold)).foregroundStyle(usageColor(0))
+                            Text(tr("Nastavení", "Settings")).font(.system(size: 15, weight: .bold))
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain).keyboardShortcut(.cancelAction).help(tr("Zpět na panel", "Back to the panel"))
+                    Spacer()
+                    Button(tr("Hotovo", "Done")) { withAnimation(.snappy) { store.settingsOpen = false } }
+                        .buttonStyle(.plain).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(usageColor(0))
+                }
+            } else {
             HStack(spacing: 8) {
                 Image(systemName: "sparkle").font(.system(size: 14, weight: .bold)).foregroundStyle(usageColor(0))
                 Text("Claude").font(.system(size: 15, weight: .bold))
@@ -1789,6 +2337,9 @@ struct WidgetView: View {
                 Button { store.refresh() } label: {
                     Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .semibold))
                 }.buttonStyle(.plain).opacity(0.6).help(tr("Obnovit", "Refresh"))
+                Button { withAnimation(.snappy) { store.settingsOpen = true } } label: {
+                    Image(systemName: "gearshape").font(.system(size: 11, weight: .semibold))
+                }.buttonStyle(.plain).opacity(0.6).help(tr("Nastavení", "Settings"))
                 Button { store.notificationsOn.toggle() } label: {
                     Image(systemName: store.notificationsOn ? "bell.fill" : "bell.slash").font(.system(size: 11, weight: .semibold))
                 }.buttonStyle(.plain).opacity(0.6).help(store.notificationsOn ? tr("Notifikace zapnuté", "Notifications on") : tr("Notifikace vypnuté", "Notifications off"))
@@ -1801,53 +2352,38 @@ struct WidgetView: View {
                     }.buttonStyle(.plain).opacity(0.6).help(tr("Ukončit", "Quit"))
                 }
             }
+            }
 
+            if store.settingsOpen {
+                SettingsView(store: store, popover: popover)
+            } else {
             if rings.isEmpty {
                 Text(store.error ?? tr("Načítám…", "Loading…")).font(.system(size: 12)).opacity(0.7)
                     .frame(maxWidth: .infinity, minHeight: 120)
             } else {
                 HStack(spacing: 8) { ForEach(rings) { Ring(item: $0, showForecast: store.error == nil) } }.opacity(store.error == nil ? 1 : 0.4)
-                if let e = store.error {
-                    StaleBanner(error: e, updated: store.updated)
-                } else if let week = rings.first(where: { $0.id.hasSuffix("weekly_all") }) {
-                    WeekChart(item: week)
+                if let e = store.error { StaleBanner(error: e, updated: store.updated) }
+            }
+
+            // the sections in the user's order; a section with nothing to show takes no place
+            let visible = store.sectionOrder.filter { sec in
+                guard store.shows(sec) else { return false }
+                switch sec {
+                case .weekChart: return store.error == nil && rings.contains { $0.id.hasSuffix("weekly_all") }
+                case .modelLimits: return !bars.isEmpty
+                case .tips: return !store.tips.isEmpty
+                default: return true
                 }
             }
-
-            if !bars.isEmpty {
-                VStack(spacing: 10) { ForEach(bars) { Bar(item: $0, showForecast: store.error == nil) } }.opacity(store.error == nil ? 1 : 0.4)
-            }
-
-            Divider().overlay(Color.primary.opacity(0.2))
-
-            VStack(alignment: .leading, spacing: 10) {
-                Text(tr("CLAUDE CODE · DNES", "CLAUDE CODE · TODAY")).font(.system(size: 9.5, weight: .semibold)).kerning(0.8).opacity(0.55)
-                HStack {
-                    Stat(value: compact(store.local.todayTokens), label: tr("tokenů", "tokens"))
-                    Stat(value: compact(store.local.todayOutput), label: "output")
-                    Stat(value: "\(store.local.todayMessages)", label: tr("odpovědí", "replies"))
-                    Stat(value: "\(store.local.todaySessions)", label: "sessions")
+            ForEach(Array(visible.enumerated()), id: \.element) { i, sec in
+                // week progress and per-model limits sit right under the rings, without a line between
+                if !(sec.isLimitDetail && (i == 0 || visible[i - 1].isLimitDetail)) {
+                    Divider().overlay(Color.primary.opacity(0.2))
                 }
-                HStack(alignment: .bottom, spacing: 12) {
-                    Sparkline(values: store.local.daily)
-                    VStack(alignment: .trailing, spacing: 1) {
-                        Text(compact(store.local.weekTokens)).font(.system(size: 13, weight: .semibold, design: .rounded))
-                        Text(tr("7 dní", "7 days")).font(.system(size: 10)).opacity(0.6)
-                    }
-                }
+                section(sec, rings: rings, bars: bars)
             }
-
-            if !store.tips.isEmpty {
-                Divider().overlay(Color.primary.opacity(0.2))
-                TipsSection(tips: store.tips)
-            }
-            Divider().overlay(Color.primary.opacity(0.2))
-            SessionsSection(store: store)
-            Divider().overlay(Color.primary.opacity(0.2))
-            MemorySection(store: store)
 
             if let r = store.newRelease { UpdateBanner(release: r) }
-            if popover { LoginItemRow(store: store) }
 
             HStack {
                 Text(store.local.topModel).font(.system(size: 10))
@@ -1858,6 +2394,7 @@ struct WidgetView: View {
                     Text(tr("aktualizováno ", "updated ") + u.formatted(date: .omitted, time: .shortened)).font(.system(size: 10))
                 }
             }.opacity(0.5)
+            }
         }
         .foregroundStyle(popover ? Color.primary : .white)
         .padding(popover ? 18 : 20)
@@ -1865,6 +2402,7 @@ struct WidgetView: View {
         .modifier(CardBackground(popover: popover))
         .contextMenu {
             Button(tr("Obnovit", "Refresh")) { store.refresh() }
+            Button(tr("Nastavení…", "Settings…")) { store.settingsOpen = true }
             Button(tr("Switch to English", "Přepnout do češtiny")) { store.english.toggle() }
             if popover {
                 Button(store.hotKeyTaken ? tr("Zkratka ⌃⌥U je obsazená jinou aplikací", "Shortcut ⌃⌥U is taken by another app")
@@ -2117,44 +2655,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func popoverDidClose(_ notification: Notification) {
         closingSince = nil
+        store.settingsOpen = false   // the next open shows the panel, not the settings
         // a close that ends after the panel was opened again must not pull the anchor from under it
         if !popover.isShown { anchor?.orderOut(nil) }
     }
 
-    /// "✳ 6 %  ●2": session limit + number of sessions currently working.
+    /// "✳ 6 %  ●2": session limit (or weekly, both, none: settings) + number of sessions currently working.
     func updateStatusTitle() {
         guard let button = statusItem?.button else { return }
         let session = store.limits.first { $0.id.hasSuffix("session") }
-        let busy = store.sessions.filter { $0.status != "idle" }.count
+        let weekly = store.limits.first { $0.id.hasSuffix("weekly_all") }
         let font = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .medium)
         let title = NSMutableAttributedString()
-        let stale = store.error != nil
-        let pct = (session.map { "\(Int($0.percent))%" } ?? "–") + (stale ? "?" : "")
-        var pctColor = NSColor.labelColor
-        if stale { pctColor = .tertiaryLabelColor }
-        else if let p = session?.percent, p >= 70 { pctColor = NSColor(usageColor(p)) }
-        title.append(NSAttributedString(string: " " + pct, attributes: [.font: font, .foregroundColor: pctColor]))
-        if store.mem.pressure >= 2 {
-            title.append(NSAttributedString(string: " ▲", attributes: [.font: NSFont.systemFont(ofSize: 8),
-                .foregroundColor: store.mem.pressure >= 4 ? NSColor.systemRed : NSColor.systemOrange, .baselineOffset: 1.5]))
-        }
-        if store.tips.contains(where: \.urgent) {
-            title.append(NSAttributedString(string: " ⚠︎", attributes: [.font: font, .foregroundColor: NSColor.systemOrange]))
-        }
-        if busy > 0 {
-            title.append(NSAttributedString(string: " ●", attributes: [.font: NSFont.systemFont(ofSize: 7),
-                                                                     .foregroundColor: NSColor.systemGreen,
-                                                                     .baselineOffset: 1.5]))
-            title.append(NSAttributedString(string: "\(busy)", attributes: [.font: font]))
+        for p in store.menuBarParts {
+            switch p.kind {
+            case .text: title.append(NSAttributedString(string: p.text, attributes: [.font: font, .foregroundColor: p.color]))
+            case .mark: title.append(NSAttributedString(string: p.text, attributes: [.font: NSFont.systemFont(ofSize: 8), .foregroundColor: p.color, .baselineOffset: 1.5]))
+            case .dot: title.append(NSAttributedString(string: p.text, attributes: [.font: NSFont.systemFont(ofSize: 7), .foregroundColor: p.color, .baselineOffset: 1.5]))
+            }
         }
         let img = NSImage(systemSymbolName: "sparkle", accessibilityDescription: "Claude")?
             .withSymbolConfiguration(.init(pointSize: 12.5, weight: .semibold))
         img?.isTemplate = true
         // every store change lands here; re-setting an equal title still re-lays out the status item
         if button.image == nil { button.image = img }
-        button.imagePosition = .imageLeading
+        button.imagePosition = title.length == 0 ? .imageOnly : .imageLeading
         if !button.attributedTitle.isEqual(to: title) { button.attributedTitle = title }
-        if store.error != nil { button.toolTip = store.error } else { button.toolTip = "Claude usage" }
+        if store.error != nil { button.toolTip = store.error } else {
+            button.toolTip = [session.map { tr("Session \(Int($0.percent)) %", "Session \(Int($0.percent))%") }, weekly.map { tr("Týden \(Int($0.percent)) %", "Week \(Int($0.percent))%") }]
+                .compactMap { $0 }.joined(separator: " · ").nonEmpty ?? "Claude usage"
+        }
     }
 
     // MARK: desktop memory card
@@ -2254,6 +2784,8 @@ struct Main {
                 }
             }
             print("today \(compact(local.todayTokens)) tok, week \(compact(local.weekTokens))")
+            print("7 days by project: " + local.byProject.prefix(8).map { "\($0.id) \(compact($0.tokens))" }.joined(separator: ", "))
+            print("7 days by model: " + local.byModel.map { "\($0.id) \(compact($0.tokens))" }.joined(separator: ", "))
             let login: [SMAppService.Status: String] = [.enabled: "on", .notRegistered: "off", .requiresApproval: "needs approval in Settings", .notFound: "off (never registered)"]
             print("open at login: \(login[SMAppService.mainApp.status] ?? "?")")
             print("version \(appVersion)")
