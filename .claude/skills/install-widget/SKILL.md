@@ -31,7 +31,7 @@ It checks macOS and Swift, builds, installs `~/Applications/ClaudeUsage.app` (re
 | `macOS 26 (Tahoe) or newer is needed` | Stop. Tell the user the widget needs macOS 26; nothing was installed. |
 | `The Swift toolchain is missing` | Ask the user to run `xcode-select --install` and finish the dialog it opens (you can't click it for them), then run `./install.sh` again. |
 | `Build failed` | Run `./build.sh` to see the compiler error and report it; don't edit the source to make it build. |
-| The widget runs but its panel doesn't open, or it stops responding | Read its log: `/usr/bin/log show --last 2h --info --predicate 'subsystem == "com.jandolecek.claude-usage"'` (use the full path: in zsh `log` is a built-in) and report what it says (stalls, a stuck panel, fetch errors). Restart it with `pkill -f ClaudeUsage.app/Contents/MacOS/ClaudeUsage && open ~/Applications/ClaudeUsage.app`. |
+| The widget runs but its panel doesn't open, or it stops responding | Read its log with `tail -80 ~/Library/Logs/ClaudeUsage/widget.log` and report what it says (stalls, a stuck panel, a panel that did not appear, fetch errors, screen changes). Versions before 1.2.0 log only to the unified log: `/usr/bin/log show --last 2h --info --predicate 'subsystem == "com.jandolecek.claude-usage"'`, which may fail with "Operation not permitted". Restart it with `pkill -f ClaudeUsage.app/Contents/MacOS/ClaudeUsage && open ~/Applications/ClaudeUsage.app`. |
 | `needs approval in System Settings → Login Items` | Tell the user to allow **ClaudeUsage** in System Settings → General → Login Items. |
 | `No Claude Code login found` / `Claude Code isn't installed` | The widget runs, but plan limits need Claude Code: install it, run `claude` in Terminal and `/login`. |
 
@@ -42,12 +42,13 @@ It checks macOS and Swift, builds, installs `~/Applications/ClaudeUsage.app` (re
 ~/Applications/ClaudeUsage.app/Contents/MacOS/ClaudeUsage --dump
 ```
 
-`--version` prints `Claude usage widget X.Y.Z`. In the dump expect `limit session …%` lines (plan limits), a `today … tok` line, `open at login: on` if it was turned on, and `latest release X.Y.Z: up to date`. A `limits ERROR:` line says what is missing (usually the Claude Code login). Also check it is running: `pgrep -fl ClaudeUsage.app`.
+`--version` prints `Claude usage widget X.Y.Z`. In the dump expect `limit session …%` lines (plan limits), a `today … tok` line, `7 days by project:` and `7 days by model:` lines, `open at login: on` if it was turned on, and `latest release X.Y.Z: up to date`. A `limits ERROR:` line says what is missing (usually the Claude Code login). Also check it is running: `pgrep -fl ClaudeUsage.app`.
 
 Then tell the user, briefly:
 - the ✳ icon with the session limit in % is in the menu bar; click it for the panel;
 - on a MacBook with a notch macOS can hide the icon when the menu bar is full: ⌘-drag icons or remove some in System Settings → Menu Bar;
-- the language follows the system (CZ / EN button in the panel).
+- the language follows the system (CZ / EN button in the panel);
+- the gear in the panel header opens the settings: what the menu bar shows (session %, weekly %, both or just the icon), and the panel's sections, which can be dragged into any order or switched off.
 
 ## Update and uninstall
 
@@ -56,6 +57,7 @@ The panel shows a "New version" note when a newer release is out; `--dump` says 
 1. In the repository folder (see step 1 for where it is): `git pull --ff-only`. If it refuses because of local changes, show them `git status` and ask before touching anything.
 2. `./install.sh` (it keeps Open at login as it was and keeps all settings).
 3. Check with `--version` that the new version is installed and with `--dump` that it works; mention what is new from `CHANGELOG.md`.
+   The first launch and `--dump` after updating from a version before 1.2.0 read the last 7 days of Claude Code logs once more, which can take 10–20 s; the Claude Code numbers in the panel fill in when it is done.
 
 Uninstall: `./install.sh --uninstall` (quits it, turns off Open at login, deletes the app; settings stay in the `com.jandolecek.claude-usage` defaults domain).
 

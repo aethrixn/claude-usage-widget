@@ -17,22 +17,24 @@
 
 A small macOS menu bar app that shows how much of your Claude plan you have used, whether it will last until the reset, what your Claude Code sessions are doing, and how your Mac's memory is holding up.
 
-The menu bar icon shows the current 5-hour session limit in % and the number of Claude Code sessions working right now. Click it, or press **⌃⌥U** anywhere, to open a Liquid Glass panel with the details.
+The menu bar icon shows the current 5-hour session limit in % and the number of Claude Code sessions working right now (or the weekly limit, both, or just the icon: your choice in the settings). Click it, or press **⌃⌥U** anywhere, to open a Liquid Glass panel with the details.
 
-> 🇨🇿 / 🇬🇧 The UI follows your system language: Czech on a Czech system, English otherwise. Switch with the **CZ / EN** button in the panel header (or right-click); the choice is remembered.
+> 🇨🇿 / 🇬🇧 The UI follows your system language: Czech on a Czech system, English otherwise. Switch with the **CZ / EN** button in the panel header (or in the settings); the choice is remembered.
 
 ## Features
 
 - 📊 **Plan limits**: the 5-hour session, the weekly limit and per-model weekly limits, with reset times. Under each ring a forecast says whether that limit lasts until its reset at your current pace or when it runs out (weekly limits use the pace of the last 24 hours); per-model bars warn only when they run out early.
 - 📉 **The week so far**: a small chart of the weekly limit since its reset against an even pace.
 - 📈 **Claude Code today and over 7 days**: tokens (including cache), output tokens, replies and sessions, plus a 7-day sparkline.
+- 🗂️ **Usage by project and model**: where the tokens of the last 7 days went, per project (the folder Claude Code ran in, worktrees counted with their repository) or per model.
 - 🖥️ **Open sessions**: status (working / running a command / waiting), uptime, tokens, RAM, context window fill, cache state, and subagents with their duration, tokens and tool calls.
 - 💡 **Tips**: session pace, a weekly limit that runs out within a day, weekly limit ≥ 70 %, context ≥ 70 %, cold cache (idle longer than the cache TTL with a context of 150k+), memory pressure.
 - 🧠 **Mac memory**: used / total, app / wired / compressed, swap, pressure, top apps.
 - 🔔 **Notifications** when you approach a limit, a used-up limit is back, a weekly limit is about to run out early, a session finishes a longer run, context fills up or memory pressure turns critical ([details](#notifications)).
 - ⚠️ **Honest about stale data**: when the limits can't be fetched (login ended, token expired, rate limit, offline), the panel dims the last known numbers, says when they are from and why, and the menu bar shows `42%?`.
 - ⌨️ **Shortcut** ⌃⌥U opens and closes the panel from anywhere.
-- 🚀 **Open at login** with one switch in the panel.
+- ⚙️ **Settings** (the gear in the panel header): what the menu bar shows (session %, weekly %, both or just the icon; working sessions on or off, with a live preview), and the panel's sections in your order: drag to rearrange, switch off what you don't need.
+- 🚀 **Open at login** with one switch in the settings.
 - 🪟 **Desktop card**: an optional small glass card for the desktop instead of the menu bar icon.
 
 ## Quick start
@@ -53,7 +55,7 @@ cd claude-usage-widget
 ./install.sh --open-at-login
 ```
 
-`install.sh` checks macOS and the Swift toolchain (missing? `xcode-select --install`; full Xcode is not needed), builds the app, installs it as `~/Applications/ClaudeUsage.app`, removes the LaunchAgent of older versions, checks the Claude Code login and starts the app. Drop `--open-at-login` if you don't want it at login; you can switch it later at the bottom of the panel.
+`install.sh` checks macOS and the Swift toolchain (missing? `xcode-select --install`; full Xcode is not needed), builds the app, installs it as `~/Applications/ClaudeUsage.app`, removes the LaunchAgent of older versions, checks the Claude Code login and starts the app. Drop `--open-at-login` if you don't want it at login; you can switch it later in the panel's settings (the gear).
 
 | | |
 |---|---|
@@ -68,9 +70,16 @@ Quit with the power button in the panel (desktop mode: right-click → *Quit wid
 
 ## Using it
 
-- **Panel**: click the ✳ icon or press **⌃⌥U**. Header buttons: refresh, notifications on/off, CZ / EN, quit.
-- **Right-click the panel**: refresh, switch language, turn the ⌃⌥U shortcut off or on, open at login, update check on or off, the version, quit.
-- **Bottom of the panel**: the *Memory widget on desktop* and *Open at login* switches.
+- **Panel**: click the ✳ icon or press **⌃⌥U**. Header buttons: refresh, settings, notifications on/off, CZ / EN, quit.
+- **Settings** (the gear, or right-click → *Settings…*):
+  - *Menu bar*: the session limit, the weekly limit, both (`27 · 38%`) or just the icon, and the number of working sessions (●2) on or off. The preview above shows what you'll get. Warnings (▲ memory, ⚠︎ limit) show in every mode.
+  - *Panel*: the sections under the limit rings, in the order the panel shows them. Drag a row by its ☰ handle to move it (or right-click it → *Move up*, *Move down*, *Move to top*, *Move to bottom*) and switch off what you don't need: week progress, limits per model, Claude Code today, projects and models, tips, sessions, Mac memory. The rings always stay on top.
+  - *General*: notifications, the ⌃⌥U shortcut, the memory widget on the desktop, the update check, open at login, language.
+  - *Default look* (bottom left, shown once you change something) puts the menu bar and the sections back as they were after install.
+
+  <img src="docs/settings.png" alt="The settings page: a menu bar preview with Session / Week / Both / Icon, the panel sections with drag handles and switches, and the general switches" width="436">
+- **Usage · 7 days**: switch between *Projects* and *Models*. Shares are of all tokens, cache included, like the numbers above it; the five largest are shown, the rest as *other*.
+- **Right-click the panel**: refresh, settings, switch language, turn the ⌃⌥U shortcut off or on, open at login, update check on or off, the version, quit.
 - Plan limits refresh every 5 minutes, sessions and memory every 10 seconds.
 
 ## More details
@@ -104,13 +113,13 @@ Everything stays on your Mac. The widget makes two kinds of network request: the
   - The login itself lasts about a month (`loginExpiresAt` in `claude auth status`). After that the panel says so: run `claude` in Terminal and `/login`. The Claude desktop app passes its own token to its sessions and never updates the Keychain item, so using only the desktop app doesn't keep this login alive.
   - On a rate limit (HTTP 429) the widget waits for the time the API asks for (5 minutes if it doesn't say), refresh clicks included, and the panel says when it tries again.
 - **Limit history** (for the weekly forecast and chart): `~/Library/Application Support/ClaudeUsage/limit-history.json`, a sample when a value changes or every 30 minutes, 8 days kept.
-- **Usage stats**: local Claude Code logs in `~/.claude/projects/**/*.jsonl`. Each refresh reads only the lines added since the last one. What has been read is kept in `~/Library/Application Support/ClaudeUsage/log-scan-cache.plist` (the same session ids, models and token counts as the logs, 7 days), so a launch takes a fraction of a second instead of reading the whole week again; delete the file to start over.
+- **Usage stats**: local Claude Code logs in `~/.claude/projects/**/*.jsonl`. Each refresh reads only the lines added since the last one. A project is the folder Claude Code was started in (its `cwd` in the log); `<repo>/.claude/worktrees/*` counts as `<repo>`, and when two projects share a folder name the parent folder is added. What has been read is kept in `~/Library/Application Support/ClaudeUsage/log-scan-cache.plist` (the same session ids, models, token counts and project folders as the logs, 7 days), so a launch takes a fraction of a second instead of reading the whole week again; delete the file to start over.
 - **Sessions**: `~/.claude/sessions/<pid>.json` (live PIDs only); subagents from `~/.claude/projects/<cwd>/<session>/subagents/*.jsonl` and `.meta.json`.
 - **Context window**: not stored in the logs. The widget assumes 1M tokens for the 5.x Opus / Fable / Sonnet models (auto-compact was observed at 976k) and 200k for Haiku; see `contextLimit(for:)`. Cache TTL is 1 h when `usage.cache_creation.ephemeral_1h_input_tokens` is present, otherwise 5 min.
 - **Memory**: totals computed the way Activity Monitor does (app = internal − purgeable, wired, compressor pages), swap from `vm.swapusage`, pressure from `kern.memorystatus_vm_pressure_level`. Per process it uses `ri_phys_footprint` (Activity Monitor's *Memory* column), grouped by the owning `.app`. Claude Code = every `claude` process plus everything it spawned (MCP servers, shells, dev servers). Root processes can't be read.
-- **Updates**: once a day `api.github.com/repos/jandolecekk/claude-usage-widget/releases/latest` (public, no token). When a newer release is out, the panel shows a note with a link to what's new. Turn it off in the right-click menu.
-- **Settings** (language, notifications, shortcut, update check, panel position, desktop card): the `com.jandolecek.claude-usage` defaults domain. Limits you used up wait there (`usedUpLimits`) until they are back.
-- **Diagnostics**: the macOS unified log, subsystem `com.jandolecek.claude-usage` (see [Notes](#notes)); it stays on your Mac like any other app's log.
+- **Updates**: once a day `api.github.com/repos/jandolecekk/claude-usage-widget/releases/latest` (public, no token). When a newer release is out, the panel shows a note with a link to what's new. Turn it off in the settings or the right-click menu.
+- **Settings** (language, notifications, shortcut, update check, menu bar contents, section order and hidden sections, panel position, desktop card): the `com.jandolecek.claude-usage` defaults domain. Limits you used up wait there (`usedUpLimits`) until they are back.
+- **Diagnostics**: `~/Library/Logs/ClaudeUsage/widget.log` and the macOS unified log, subsystem `com.jandolecek.claude-usage` (see [Notes](#notes)); both stay on your Mac.
 
 </details>
 
@@ -138,14 +147,14 @@ Turn them off with the bell in the panel header.
 - **The icon is missing from the menu bar?** On a MacBook with a notch, macOS hides status items that don't fit to the right of the notch, without any warning. The widget asks for a slot near the clock (`NSStatusItem Preferred Position ClaudeUsage` in `com.jandolecek.claude-usage`); ⌘-drag the icon to move it. If it is still hidden, make room by turning off other menu bar items (System Settings → Menu Bar) or by shortening wide ones.
 - **Several displays**: the panel opens under the icon you clicked and is sized to that screen; it scrolls when it is taller. On macOS 26 the status item's own window reports a position on no screen, so the panel hangs from a small invisible window placed where the icon was clicked; ⌃⌥U opens it where you last clicked the icon.
 - **Open at login** points to the app where it is now. Moved or reinstalled it elsewhere? Turn the switch off and on again (or run `./install.sh --open-at-login`). macOS keeps the setting per bundle ID, so `--uninstall` of any copy turns it off for all copies; the widget remembers your choice and puts the login item back the next time it starts.
-- **⌃⌥U does nothing?** Another app may own the combination; the right-click menu then says so.
-- **The panel doesn't open or the widget stops responding?** The widget logs what it does to the macOS unified log: each click and ⌃⌥U with the panel's state, a panel that was stuck half-closed and got reopened, every limits fetch or its error, and any moment the app stopped responding for 2 s or more. Read the last two hours (use `/usr/bin/log`: in zsh, `log` is a different built-in command):
+- **⌃⌥U does nothing?** Another app may own the combination; the settings and the right-click menu then say so.
+- **The panel doesn't open or the widget stops responding?** The widget writes what it does to `~/Library/Logs/ClaudeUsage/widget.log`: the screens at start and when they change, each click and ⌃⌥U with the panel's state, where the panel opened and whether it really appeared (if it didn't, it is opened once more under the menu bar), a panel stuck half-closed, every limits fetch or its error, and any moment the app stopped responding for 2 s or more. Read the end of it:
 
   ```sh
-  /usr/bin/log show --last 2h --info --predicate 'subsystem == "com.jandolecek.claude-usage"'
+  tail -50 ~/Library/Logs/ClaudeUsage/widget.log
   ```
 
-  No tokens or session names are logged. If the widget is frozen, `pkill -f ClaudeUsage.app/Contents/MacOS/ClaudeUsage` and `open ~/Applications/ClaudeUsage.app` restart it.
+  The same lines go to the macOS unified log (subsystem `com.jandolecek.claude-usage`), but `log show` often needs a permission that apps and Terminal don't have. No tokens or session names are logged; the file is kept under 1 MB (`widget.log` + `widget.old.log`). If the widget is frozen, `pkill -f ClaudeUsage.app/Contents/MacOS/ClaudeUsage` and `open ~/Applications/ClaudeUsage.app` restart it.
 
 </details>
 
