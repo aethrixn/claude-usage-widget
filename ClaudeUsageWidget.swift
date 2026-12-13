@@ -10,9 +10,41 @@ import os
 let appVersion = "1.1.3"
 let repoSlug = "jandolecekk/claude-usage-widget"
 
-/// Diagnostics in the macOS unified log (Console, or `log show --predicate 'subsystem == "com.jandolecek.claude-usage"'`):
-/// panel open/close, shortcut, limit fetches and main-thread stalls. Never tokens, never session names.
-let diag = Logger(subsystem: "com.jandolecek.claude-usage", category: "widget")
+/// Diagnostics: panel open/close, shortcut, limit fetches and main-thread stalls. Never tokens, never session names.
+/// Written to ~/Library/Logs/ClaudeUsage/widget.log (readable without any permission; `log show` needs one that
+/// apps and Terminal often don't have) and to the macOS unified log, subsystem com.jandolecek.claude-usage.
+let diag = Diag()
+
+struct Diag: Sendable {
+    private static let unified = Logger(subsystem: "com.jandolecek.claude-usage", category: "widget")
+    private static let queue = DispatchQueue(label: "claude-usage.log")
+    static let fileURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/ClaudeUsage/widget.log")
+    nonisolated(unsafe) private static let stamp: DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"; return f
+    }()
+
+    func notice(_ s: String) { Self.unified.notice("\(s, privacy: .public)"); Self.write("  " + s) }
+    func error(_ s: String) { Self.unified.error("\(s, privacy: .public)"); Self.write("! " + s) }
+
+    /// Appends one line; at 512 KB the file moves to widget.old.log, so both together stay under 1 MB.
+    private static func write(_ line: String) {
+        let now = Date()
+        queue.async {
+            let fm = FileManager.default, url = fileURL
+            try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if let size = (try? fm.attributesOfItem(atPath: url.path))?[.size] as? Int, size > 512 * 1024 {
+                let old = url.deletingLastPathComponent().appendingPathComponent("widget.old.log")
+                try? fm.removeItem(at: old); try? fm.moveItem(at: url, to: old)
+            }
+            let data = Data((stamp.string(from: now) + line + "\n").utf8)
+            if let h = try? FileHandle(forWritingTo: url) {
+                h.seekToEndOfFile(); h.write(data); try? h.close()
+            } else {
+                try? data.write(to: url)
+            }
+        }
+    }
+}
 
 /// Logs when the main thread stops answering for 2 s or more, and how long it was gone: a frozen panel
 /// then shows up in the log instead of being a guess.
@@ -725,13 +757,13 @@ final class UsageStore: ObservableObject {
                 self.local = local
                 switch remote {
                 case .success(let r):
-                    diag.notice("limits: \(r.limits.map { "\($0.kind) \(Int($0.percent))%" }.joined(separator: ", "), privacy: .public)")
+                    diag.notice("limits: \(r.limits.map { "\($0.kind) \(Int($0.percent))%" }.joined(separator: ", "))")
                     LimitHistory.record(r.limits)
                     self.limits = r.limits; self.plan = r.plan
                     self.updated = Date(); self.error = nil
                     self.limitAlerts()
                 case .failure(let e):
-                    diag.error("limits failed: \(e.message, privacy: .public)")
+                    diag.error("limits failed: \(e.message)")
                     self.error = e.message
                 }
                 self.refreshing = false
@@ -1865,16 +1897,31 @@ final class HotKey {
 
     init?(keyCode: Int, modifiers: Int, action: @escaping () -> Void) {
         self.action = action
-        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, _, me in
-            Unmanaged<HotKey>.fromOpaque(me!).takeUnretainedValue().action()
+        var specs = [EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
+                     EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))]
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, me in
+            let hk = Unmanaged<HotKey>.fromOpaque(me!).takeUnretainedValue()
+            if GetEventKind(event) == UInt32(kEventHotKeyReleased) { hk.down = false; return noErr }
+            hk.pressed()
             return noErr
-        }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &handler)
+        }, 2, &specs, Unmanaged.passUnretained(self).toOpaque(), &handler)
         let id = EventHotKeyID(signature: OSType(0x434C5553), id: 1)   // 'CLUS'
         guard RegisterEventHotKey(UInt32(keyCode), UInt32(modifiers), id, GetApplicationEventTarget(), 0, &ref) == noErr else {
             if let handler { RemoveEventHandler(handler) }
             return nil
         }
+    }
+
+    /// Held keys repeat the press: act once per press, until the keys are let go. A release that
+    /// never arrives blocks presses only for a second.
+    private var down = false
+    private var lastPress = Date.distantPast
+    private func pressed() {
+        let now = Date()
+        defer { lastPress = now }
+        if down, now.timeIntervalSince(lastPress) < 1 { return }
+        down = true
+        action()
     }
 
     deinit {
@@ -1915,7 +1962,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if CommandLine.arguments.contains("--desktop") { setUpDesktop() } else { setUpMenuBar() }
         if store.demo { return }
         watchdog.start()
-        diag.notice("started \(appVersion, privacy: .public)")
+        diag.notice("started \(appVersion), screens: \(Self.screensText())")
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
+            diag.notice("screens changed: \(AppDelegate.screensText())")
+        }
         UsageStore.restoreLoginItem()
         store.setLaunchAtLoginState()
         Notifier.shared.setUp()
@@ -1976,7 +2026,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func showOrHidePopover(fromKeyboard: Bool) {
         guard let button = statusItem.button else { return }
         let panelVisible = popover.contentViewController?.view.window?.isVisible ?? false
-        diag.notice("panel \(fromKeyboard ? "shortcut" : "click", privacy: .public): shown=\(self.popover.isShown) visible=\(panelVisible)")
+        diag.notice("panel \(fromKeyboard ? "shortcut" : "click"): shown=\(self.popover.isShown) visible=\(panelVisible)")
         if popover.isShown, panelVisible {
             popover.performClose(nil)
             return
@@ -1989,25 +2039,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             diag.error("panel was stuck half-closed; closing it and opening again")
             popover.close()
         }
-        do {
-            store.refreshSessions()
-            let rect: NSRect
-            if fromKeyboard {
-                rect = lastIconRect ?? fallbackIconRect(button)
-            } else {
-                rect = iconRect(button)
-                lastIconRect = rect
-            }
-            let screen = NSScreen.screens.first { $0.frame.contains(NSPoint(x: rect.midX, y: rect.midY)) } ?? NSScreen.main
-            // visibleFrame already excludes the menu bar; leave room for the popover arrow and a margin
-            if let screen { store.popoverMaxHeight = screen.visibleFrame.height - 50 }
-            let w = anchor ?? makeAnchor()
-            w.setFrame(rect, display: false)
-            w.orderFrontRegardless()
-            popover.show(relativeTo: w.contentView!.bounds, of: w.contentView!, preferredEdge: .minY)
-            popover.contentViewController?.view.window?.makeKey()
+        store.refreshSessions()
+        let rect: NSRect
+        if fromKeyboard {
+            rect = lastIconRect ?? fallbackIconRect(button)
+        } else {
+            rect = iconRect(button)
+            lastIconRect = rect
+        }
+        openPanel(at: rect, button: button, retried: false)
+    }
+
+    func openPanel(at rect: NSRect, button: NSStatusBarButton, retried: Bool) {
+        let screen = NSScreen.screens.first { $0.frame.contains(NSPoint(x: rect.midX, y: rect.midY)) }
+        // visibleFrame already excludes the menu bar; leave room for the popover arrow and a margin
+        if let s = screen ?? NSScreen.main { store.popoverMaxHeight = s.visibleFrame.height - 50 }
+        let w = anchor ?? makeAnchor()
+        w.setFrame(rect, display: false)
+        w.orderFrontRegardless()
+        popover.show(relativeTo: w.contentView!.bounds, of: w.contentView!, preferredEdge: .minY)
+        popover.contentViewController?.view.window?.makeKey()
+        diag.notice("panel open at \(Self.describe(rect)) on \(screen?.localizedName ?? "no screen")\(retried ? " (retry)" : "")")
+        // Did it really appear? Log what the window looks like, and open it once more under the menu bar
+        // strip if it is shown but not on any screen, so a bad anchor doesn't leave you with nothing.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self, self.popover.isShown, self.closingSince == nil else { return }   // closed or closing meanwhile
+            let win = self.popover.contentViewController?.view.window
+            let onScreen = (win?.isVisible ?? false) && win?.screen != nil && (win?.occlusionState.contains(.visible) ?? false)
+            let detail = "visible=\(win?.isVisible ?? false) onScreen=\(onScreen) frame=\(win.map { Self.describe($0.frame) } ?? "none") alpha=\(win?.alphaValue ?? 0)"
+            if onScreen { diag.notice("panel appeared: " + detail); return }
+            diag.error("panel did not appear: " + detail)
+            guard !retried else { return }
+            self.popover.close()
+            self.openPanel(at: self.fallbackIconRect(button), button: button, retried: true)
         }
     }
+
+    static func screensText() -> String {
+        NSScreen.screens.map { "\($0.localizedName) \(describe($0.frame))" }.joined(separator: "; ")
+    }
+
+    static func describe(_ r: NSRect) -> String { "x=\(Int(r.minX)) y=\(Int(r.minY)) w=\(Int(r.width)) h=\(Int(r.height))" }
 
     /// Where the icon really is, in screen coordinates. The button's window frame when it is on a screen
     /// and under the click, else the menu bar strip under the mouse (the icon was just clicked there).

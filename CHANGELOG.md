@@ -2,6 +2,14 @@
 
 The version lives in `appVersion` at the top of `ClaudeUsageWidget.swift`; `build.sh` copies it into the app. Releases are tagged `vX.Y.Z` on GitHub, and the widget checks once a day whether a newer one is out.
 
+## Unreleased
+
+### Changed
+- Diagnostics also go to `~/Library/Logs/ClaudeUsage/widget.log`, which anyone can read; `log show` often fails with "Operation not permitted". The log now has the screens (at start and when they change), where the panel opened and whether it really appeared.
+
+### Fixed
+- A panel that is shown but appears on no screen is opened once more under the menu bar instead of leaving you with nothing.
+
 ## 1.1.3 — 2026-12-10
 
 ### New
