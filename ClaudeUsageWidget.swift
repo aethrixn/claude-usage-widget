@@ -8,7 +8,7 @@ import os
 import UniformTypeIdentifiers
 
 /// The released version (also written into Info.plist by build.sh) and where releases live.
-let appVersion = "1.2.0"
+let appVersion = "1.3.0"
 let repoSlug = "jandolecekk/claude-usage-widget"
 
 /// Diagnostics: panel open/close, shortcut, limit fetches and main-thread stalls. Never tokens, never session names.
@@ -385,6 +385,11 @@ func gb(_ b: UInt64) -> String {
 }
 
 @MainActor
+/// The kinds of notification, each with its own switch on the settings page.
+enum AlertKind: String, CaseIterable {
+    case limit, limitBack, weeklyPace, finished, context, memory
+}
+
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     static let shared = Notifier()
     private let defaults = UserDefaults.standard
@@ -395,6 +400,39 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         set { defaults.set(newValue, forKey: "notificationsEnabled") }
     }
 
+    // Settings (defaults keys "alert.<kind>", "limitWarn1/2", "finishedAfterMin", "quietHours", "quietFrom/To")
+    func isOn(_ k: AlertKind) -> Bool { defaults.object(forKey: "alert." + k.rawValue) as? Bool ?? true }
+    func set(_ k: AlertKind, _ on: Bool) { defaults.set(on, forKey: "alert." + k.rawValue) }
+    /// Limit warnings in %: the first and the second (0 = no second warning).
+    var limitWarnings: [Double] {
+        [defaults.object(forKey: "limitWarn1") as? Int ?? 80, defaults.object(forKey: "limitWarn2") as? Int ?? 95]
+            .filter { $0 > 0 }.map(Double.init)
+    }
+    /// A session that worked at least this long notifies when it starts waiting for you.
+    var finishedAfter: TimeInterval { TimeInterval(defaults.object(forKey: "finishedAfterMin") as? Int ?? 2) * 60 }
+    var quietHours: Bool { defaults.bool(forKey: "quietHours") }
+    var quietFrom: Int { defaults.object(forKey: "quietFrom") as? Int ?? 22 }
+    var quietTo: Int { defaults.object(forKey: "quietTo") as? Int ?? 8 }
+    /// In quiet hours nothing is shown. Once-per-window alerts are not marked as sent, so one that still
+    /// applies comes after the quiet hours; one-off events (a finished session) are dropped.
+    func isQuiet(at d: Date = Date()) -> Bool {
+        guard quietHours, quietFrom != quietTo else { return false }
+        let h = Calendar.current.component(.hour, from: d)
+        return quietFrom < quietTo ? (quietFrom..<quietTo).contains(h) : (h >= quietFrom || h < quietTo)
+    }
+
+    /// Whether macOS lets the widget show notifications (nil: unknown, e.g. outside an .app bundle).
+    func permission(_ done: @escaping @Sendable (UNAuthorizationStatus?) -> Void) {
+        guard inBundle else { done(nil); return }
+        UNUserNotificationCenter.current().getNotificationSettings { done($0.authorizationStatus) }
+    }
+
+    /// The test button: shown whatever the switches and quiet hours say, to check that macOS lets it through.
+    func sendTest() {
+        deliver(title: tr("Claude usage widget", "Claude usage widget"),
+                body: tr("Takhle budou vypadat upozornění widgetu.", "This is how the widget's notifications look."))
+    }
+
     func setUp() {
         guard inBundle else { return }   // UNUserNotificationCenter needs an .app bundle
         let c = UNUserNotificationCenter.current()
@@ -403,8 +441,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// Fires at most once per `key` (persisted, so restarts don't repeat alerts).
-    func send(key: String? = nil, title: String, body: String) {
-        guard enabled else { return }
+    func send(_ kind: AlertKind, key: String? = nil, title: String, body: String) {
+        guard enabled, isOn(kind), !isQuiet() else { return }
         if let key {
             // oldest first, so trimming to 300 drops the oldest keys (a Set kept a random 300 and
             // forgot recent ones, which then fired again)
@@ -413,6 +451,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             fired.append(key)
             defaults.set(Array(fired.suffix(300)), forKey: "firedAlerts")
         }
+        deliver(title: title, body: body)
+    }
+
+    private func deliver(title: String, body: String) {
         if inBundle {
             let c = UNMutableNotificationContent()
             c.title = title; c.body = body; c.sound = .default
@@ -520,7 +562,41 @@ final class UsageStore: ObservableObject {
     @Published var settingsOpen = false {
         didSet { if !settingsOpen { draggingSection = nil } }   // a drag dropped outside the list leaves no row marked
     }
-    @Published var draggingSection: PanelSection?   // the section being dragged on the settings page
+    @Published var draggingSection: PanelSection?
+    /// macOS permission for the widget's notifications, read when the settings open.
+    @Published var notifPermission: UNAuthorizationStatus?
+    func checkNotifPermission() {
+        Notifier.shared.permission { st in Task { @MainActor in self.notifPermission = st } }
+    }
+    /// A binding to a notification setting kept by Notifier (UserDefaults): redraws the settings on change.
+    func notifSetting<T>(_ get: @escaping () -> T, _ set: @escaping (T) -> Void) -> Binding<T> {
+        Binding(get: get, set: { v in self.objectWillChange.send(); set(v) })
+    }
+    func intDefault(_ key: String, _ fallback: Int) -> Binding<Int> {
+        notifSetting({ UserDefaults.standard.object(forKey: key) as? Int ?? fallback }, { UserDefaults.standard.set($0, forKey: key) })
+    }
+
+    /// The terminal app that "Open in terminal" uses (bundle id); Terminal unless the user picks another.
+    @Published var terminalApp = UserDefaults.standard.string(forKey: "terminalApp") ?? "com.apple.Terminal" {
+        didSet { UserDefaults.standard.set(terminalApp, forKey: "terminalApp") }
+    }
+    static let knownTerminals: [(id: String, name: String)] = [
+        ("com.apple.Terminal", "Terminal"), ("com.googlecode.iterm2", "iTerm"), ("com.mitchellh.ghostty", "Ghostty"),
+        ("dev.warp.Warp-Stable", "Warp"), ("com.github.wez.wezterm", "WezTerm")]
+    /// The known terminals installed on this Mac (Terminal always is).
+    var installedTerminals: [(id: String, name: String)] {
+        Self.knownTerminals.filter { $0.id == "com.apple.Terminal" || NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.id) != nil }
+    }
+    var terminalName: String { Self.knownTerminals.first { $0.id == terminalApp }?.name ?? "Terminal" }
+    /// Opens a new window of the chosen terminal in `folder`.
+    func openTerminal(at folder: String) {
+        let ws = NSWorkspace.shared
+        guard let app = ws.urlForApplication(withBundleIdentifier: terminalApp)
+                ?? ws.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else { return }
+        ws.open([URL(fileURLWithPath: folder, isDirectory: true)], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+            if let error { diag.error("open terminal: \(error.localizedDescription)") }
+        }
+    }   // the section being dragged on the settings page
 
     @Published var checkUpdates = UserDefaults.standard.object(forKey: "checkUpdates") as? Bool ?? true {
         didSet { UserDefaults.standard.set(checkUpdates, forKey: "checkUpdates"); if checkUpdates { checkForUpdate(force: true) } else { newRelease = nil } }
@@ -583,7 +659,7 @@ final class UsageStore: ObservableObject {
                 self.scanningMem = false
                 if m.pressure >= 4, let top = m.apps.first {
                     let hour = Int(Date().timeIntervalSince1970) / 3600
-                    Notifier.shared.send(key: "mem-\(hour)", title: tr("Kritické zatížení paměti", "Critical memory pressure"),
+                    Notifier.shared.send(.memory, key: "mem-\(hour)", title: tr("Kritické zatížení paměti", "Critical memory pressure"),
                                          body: tr("Nejvíc bere \(top.id) (\(gb(top.bytes))). Swap \(gb(m.swap)).",
                                                   "\(top.id) uses the most (\(gb(top.bytes))). Swap \(gb(m.swap))."))
                 }
@@ -596,8 +672,6 @@ final class UsageStore: ObservableObject {
     @Published var english = Lang.english { didSet { Lang.english = english; refresh() } }
     private var lastStatus: [String: String] = [:]
     private var busySince: [String: Date] = [:]   // sessionId → when it last started working
-    /// "Waiting for you" only after a longer run: a quick reply you are watching needs no notification.
-    static let finishedNoticeAfter: TimeInterval = 120
 
     func refreshSessions() {
         if demo { return }
@@ -620,14 +694,14 @@ final class UsageStore: ObservableObject {
                 if busySince[s.id] == nil { busySince[s.id] = now }   // working since now (or since we first saw it)
             } else if let since = busySince.removeValue(forKey: s.id), !first, let was, was != "idle" {
                 let worked = now.timeIntervalSince(since)
-                if worked >= Self.finishedNoticeAfter {
-                    Notifier.shared.send(title: tr("\(s.name) čeká na tebe", "\(s.name) is waiting for you"),
+                if worked >= Notifier.shared.finishedAfter {
+                    Notifier.shared.send(.finished, title: tr("\(s.name) čeká na tebe", "\(s.name) is waiting for you"),
                                          body: tr("Session v \(s.folder) dokončila práci po \(duration(worked)).",
                                                   "Session in \(s.folder) finished after \(duration(worked))."))
                 }
             }
             for t in [80.0, 90.0] where s.contextPercent >= t {
-                Notifier.shared.send(key: "ctx-\(s.id)-\(Int(t))",
+                Notifier.shared.send(.context, key: "ctx-\(s.id)-\(Int(t))",
                                      title: tr("Kontext \(s.name): \(Int(s.contextPercent)) %", "Context \(s.name): \(Int(s.contextPercent))%"),
                                      body: t >= 90 ? tr("Blíží se auto-compact. Zadej /compact, nebo začni novou session.",
                                                         "Auto-compact is close. Run /compact or start a new session.")
@@ -643,14 +717,14 @@ final class UsageStore: ObservableObject {
         for l in limits where l.kind != "session" {
             guard let hit = limitHit(l), hit != .distantFuture, hit.timeIntervalSinceNow < 2 * 86400, let f = forecast(l) else { continue }
             let stamp = Int(l.resetsAt?.timeIntervalSince1970 ?? 0) / 3600
-            Notifier.shared.send(key: "pace-\(l.id)-\(stamp)",
+            Notifier.shared.send(.weeklyPace, key: "pace-\(l.id)-\(stamp)",
                                  title: tr("Týdenní limit dojde před resetem", "Weekly limit will run out before the reset"),
                                  body: f + " · " + resetText(l.resetsAt) + ".")
         }
         for l in limits where l.id.hasSuffix("session") || l.id.hasSuffix("weekly_all") {
             let stamp = Int(l.resetsAt?.timeIntervalSince1970 ?? 0) / 3600
-            for t in [80.0, 95.0] where l.percent >= t {
-                Notifier.shared.send(key: "lim-\(l.id)-\(Int(t))-\(stamp)",
+            for t in Notifier.shared.limitWarnings where l.percent >= t {
+                Notifier.shared.send(.limit, key: "lim-\(l.id)-\(Int(t))-\(stamp)",
                                      title: tr("\(l.label): \(Int(l.percent)) % limitu", "\(l.label): \(Int(l.percent))% of limit"),
                                      body: capFirst(resetText(l.resetsAt)) + ".")
             }
@@ -659,7 +733,7 @@ final class UsageStore: ObservableObject {
         let (state, back) = LimitBack.check(limits, state: d.dictionary(forKey: LimitBack.stateKey) as? [String: Double] ?? [:])
         d.set(state, forKey: LimitBack.stateKey)
         for l in back {
-            Notifier.shared.send(title: tr("\(l.label): limit je zpět", "\(l.label): limit is back"),
+            Notifier.shared.send(.limitBack, title: tr("\(l.label): limit je zpět", "\(l.label): limit is back"),
                                  body: tr("Limit se resetoval, teď je na \(Int(l.percent)) %. Můžeš pokračovat.",
                                           "The limit has reset and is at \(Int(l.percent))% now. You can carry on."))
         }
@@ -1836,6 +1910,8 @@ struct SessionRow: View {
                     }
                     HStack(spacing: 12) {
                         Button(tr("Otevřít složku", "Open folder")) { NSWorkspace.shared.open(URL(fileURLWithPath: s.cwd)) }
+                        Button(tr("Otevřít v \(store.terminalName)", "Open in \(store.terminalName)")) { store.openTerminal(at: s.cwd) }
+                            .help(tr("Nové okno terminálu ve složce session", "A new terminal window in the session's folder"))
                         Text("PID \(s.pid)").opacity(0.45)
                     }
                     .font(.system(size: 9.5)).buttonStyle(.plain).foregroundStyle(usageColor(0))
@@ -2136,6 +2212,130 @@ struct SectionOrderList: View {
     }
 }
 
+/// The notifications card: everything on or off, each kind, the limit thresholds, quiet hours and a test.
+struct NotificationSettings: View {
+    @ObservedObject var store: UsageStore
+    let n = Notifier.shared
+
+    func kind(_ k: AlertKind) -> Binding<Bool> { store.notifSetting({ n.isOn(k) }, { n.set(k, $0) }) }
+    func percentMenu(_ key: String, _ fallback: Int, _ options: [Int], off: Bool = false) -> some View {
+        Picker("", selection: store.intDefault(key, fallback)) {
+            if off { Text(tr("nic", "none")).tag(0) }
+            ForEach(options, id: \.self) { Text("\($0) %").tag($0) }
+        }.pickerStyle(.menu).labelsHidden().controlSize(.mini).fixedSize()
+    }
+    func hourMenu(_ key: String, _ fallback: Int) -> some View {
+        Picker("", selection: store.intDefault(key, fallback)) {
+            ForEach(0..<24, id: \.self) { Text(String(format: "%d:00", $0)).tag($0) }
+        }.pickerStyle(.menu).labelsHidden().controlSize(.mini).fixedSize()
+    }
+    /// The settings under a switch: indented under its title, shown only while it is on.
+    func detail<C: View>(@ViewBuilder _ c: () -> C) -> some View {
+        HStack(spacing: 6) { c() }.font(.system(size: 10.5)).padding(.leading, 40).padding(.trailing, 10).padding(.bottom, 7)
+            .transition(.opacity)
+    }
+
+    var body: some View {
+        let on = store.notificationsOn
+        SettingsCard {
+            SettingsRow(symbol: "bell.badge.fill", tint: .red, title: tr("Notifikace", "Notifications"),
+                        note: on ? nil : tr("Vypnuté, nic nepřijde", "Off, nothing is sent")) {
+                MiniSwitch(on: $store.notificationsOn)
+            }
+            if store.notifPermission == .denied {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                    Text(tr("macOS notifikace widgetu blokuje.", "macOS blocks the widget's notifications."))
+                    Spacer()
+                    Button(tr("Povolit", "Allow")) {
+                        let id = Bundle.main.bundleIdentifier ?? ""
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(id)")!)
+                    }.buttonStyle(.plain).fontWeight(.semibold)
+                }.font(.system(size: 10.5)).foregroundStyle(.orange).padding(.horizontal, 10).padding(.bottom, 7)
+            }
+            Group {
+                RowDivider()
+                SettingsRow(symbol: "gauge.with.dots.needle.67percent", tint: .orange, title: tr("Blížící se limit", "Approaching a limit"),
+                            note: tr("Session a týden, jednou za okno", "Session and week, once per window")) {
+                    MiniSwitch(on: kind(.limit), label: tr("Blížící se limit", "Approaching a limit"))
+                }
+                if n.isOn(.limit) {
+                    detail {
+                        Text(tr("Při", "At")).opacity(0.6)
+                        percentMenu("limitWarn1", 80, [50, 60, 70, 75, 80, 85, 90])
+                        Text(tr("a znovu při", "and again at")).opacity(0.6)
+                        percentMenu("limitWarn2", 95, [90, 95, 98], off: true)
+                        Spacer()
+                    }
+                }
+                RowDivider()
+                SettingsRow(symbol: "arrow.uturn.backward", tint: .green, title: tr("Limit je zpět", "A limit is back"),
+                            note: tr("Vyčerpaný limit se resetoval", "A used-up limit has reset")) {
+                    MiniSwitch(on: kind(.limitBack), label: tr("Limit je zpět", "A limit is back"))
+                }
+                RowDivider()
+                SettingsRow(symbol: "calendar.badge.exclamationmark", tint: .yellow, title: tr("Týden dojde dřív", "The week runs out early"),
+                            note: tr("Tímto tempem do 2 dnů", "Within 2 days at this pace")) {
+                    MiniSwitch(on: kind(.weeklyPace), label: tr("Týden dojde dřív", "The week runs out early"))
+                }
+                RowDivider()
+                SettingsRow(symbol: "checkmark.circle.fill", tint: .blue, title: tr("Session dokončila práci", "A session finished"),
+                            note: tr("Čeká na tebe po delší práci", "Waits for you after a longer run")) {
+                    MiniSwitch(on: kind(.finished), label: tr("Session dokončila práci", "A session finished"))
+                }
+                if n.isOn(.finished) {
+                    detail {
+                        Text(tr("Jen když pracovala aspoň", "Only after working at least")).opacity(0.6)
+                        Picker("", selection: store.intDefault("finishedAfterMin", 2)) {
+                            ForEach([1, 2, 5, 10, 30], id: \.self) { Text("\($0) min").tag($0) }
+                        }.pickerStyle(.menu).labelsHidden().controlSize(.mini).fixedSize()
+                        Spacer()
+                    }
+                }
+                RowDivider()
+                SettingsRow(symbol: "text.line.last.and.arrowtriangle.forward", tint: .teal, title: tr("Plný kontext", "Context filling up"),
+                            note: tr("Session na 80 a 90 % kontextu", "A session at 80 and 90% of its context")) {
+                    MiniSwitch(on: kind(.context), label: tr("Plný kontext", "Context filling up"))
+                }
+                RowDivider()
+                SettingsRow(symbol: "memorychip.fill", tint: .purple, title: tr("Kritická paměť", "Critical memory"),
+                            note: tr("Nejvýš jednou za hodinu", "At most once an hour")) {
+                    MiniSwitch(on: kind(.memory), label: tr("Kritická paměť", "Critical memory"))
+                }
+                RowDivider()
+                SettingsRow(symbol: "moon.fill", tint: .indigo, title: tr("Tichý režim", "Quiet hours"),
+                            note: tr("Co ráno pořád platí, přijde potom", "What still applies comes afterwards")) {
+                    MiniSwitch(on: store.notifSetting({ n.quietHours }, { UserDefaults.standard.set($0, forKey: "quietHours") }),
+                               label: tr("Tichý režim", "Quiet hours"))
+                }
+                if n.quietHours {
+                    detail {
+                        Text(tr("Od", "From")).opacity(0.6)
+                        hourMenu("quietFrom", 22)
+                        Text(tr("do", "to")).opacity(0.6)
+                        hourMenu("quietTo", 8)
+                        Spacer()
+                        if n.isQuiet() { Text(tr("teď ticho", "quiet now")).foregroundStyle(.indigo) }
+                    }
+                }
+            }
+            .disabled(!on).opacity(on ? 1 : 0.45)
+            RowDivider()
+            HStack {
+                Button { n.sendTest() } label: {
+                    Label(tr("Poslat zkušební notifikaci", "Send a test notification"), systemImage: "paperplane.fill")
+                        .font(.system(size: 11, weight: .medium))
+                }.buttonStyle(.plain).foregroundStyle(usageColor(0))
+                Spacer()
+            }.padding(.horizontal, 10).padding(.vertical, 8)
+        }
+        .animation(.snappy, value: n.isOn(.limit))
+        .animation(.snappy, value: n.isOn(.finished))
+        .animation(.snappy, value: n.quietHours)
+        .onAppear { store.checkNotifPermission() }
+    }
+}
+
 /// The panel's settings page (gear in the header): what the menu bar shows, which sections the panel
 /// shows and in what order, and the switches that also live in the right-click menu.
 struct SettingsView: View {
@@ -2181,17 +2381,24 @@ struct SettingsView: View {
                 .font(.system(size: 10)).opacity(0.45).padding(.horizontal, 4)
             Spacer().frame(height: 8)
 
+            groupTitle(tr("NOTIFIKACE", "NOTIFICATIONS"))
+            NotificationSettings(store: store)
+            Spacer().frame(height: 8)
+
             groupTitle(tr("OBECNÉ", "GENERAL"))
             SettingsCard {
-                SettingsRow(symbol: "bell.fill", tint: .red, title: tr("Notifikace", "Notifications")) {
-                    MiniSwitch(on: $store.notificationsOn)
-                }
                 if popover {
-                    RowDivider()
                     SettingsRow(symbol: "command", tint: Color(white: 0.45), title: tr("Zkratka ⌃⌥U", "Shortcut ⌃⌥U"),
                                 note: store.hotKeyTaken ? tr("Obsazená jinou aplikací", "Taken by another app") : tr("Otevře panel odkudkoli", "Opens the panel from anywhere")) {
                         MiniSwitch(on: $store.hotKeyOn).disabled(store.hotKeyTaken)
                     }
+                }
+                if popover { RowDivider() }
+                SettingsRow(symbol: "apple.terminal.fill", tint: Color(white: 0.3), title: tr("Terminál", "Terminal"),
+                            note: tr("Otevírá složky sessions", "Opens session folders")) {
+                    Picker("", selection: $store.terminalApp) {
+                        ForEach(store.installedTerminals, id: \.id) { Text($0.name).tag($0.id) }
+                    }.pickerStyle(.menu).labelsHidden().controlSize(.small).fixedSize()
                 }
                 RowDivider()
                 SettingsRow(symbol: "macwindow", tint: .purple, title: tr("Paměť na ploše", "Memory on desktop"),

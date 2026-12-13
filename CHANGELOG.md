@@ -2,6 +2,15 @@
 
 The version lives in `appVersion` at the top of `ClaudeUsageWidget.swift`; `build.sh` copies it into the app. Releases are tagged `vX.Y.Z` on GitHub, and the widget checks once a day whether a newer one is out.
 
+## 1.3.0 — 2026-12-13
+
+### New
+- **Notification settings** on their own card in the settings: each kind on or off (approaching a limit, a limit is back, the week runs out early, a session finished, context filling up, critical memory), the limit warnings (first at 50–90 %, again at 90, 95 or 98 % or not at all), how long a session must work before "finished" counts (1–30 min), and **quiet hours** (e.g. 22:00–8:00): nothing is shown then, and a warning that still applies afterwards comes when they end. A test button sends a sample notification, and the card says when macOS blocks the widget's notifications, with a button to allow them.
+- **Open in Terminal** next to *Open folder* on a session: a new terminal window in the session's folder. The terminal is chosen in the settings (Terminal, iTerm, Ghostty, Warp or WezTerm, whichever are installed).
+
+### Changed
+- The notifications switch moved from *General* to the new *Notifications* card (the bell in the panel header still turns them all on or off).
+
 ## 1.2.0 — 2026-12-13
 
 ### New

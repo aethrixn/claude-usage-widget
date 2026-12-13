@@ -48,7 +48,7 @@ Then tell the user, briefly:
 - the ✳ icon with the session limit in % is in the menu bar; click it for the panel;
 - on a MacBook with a notch macOS can hide the icon when the menu bar is full: ⌘-drag icons or remove some in System Settings → Menu Bar;
 - the language follows the system (CZ / EN button in the panel);
-- the gear in the panel header opens the settings: what the menu bar shows (session %, weekly %, both or just the icon), and the panel's sections, which can be dragged into any order or switched off.
+- the gear in the panel header opens the settings: what the menu bar shows (session %, weekly %, both or just the icon), the panel's sections (drag into any order, switch off), which notifications to get (with quiet hours and a test button) and the terminal for *Open in Terminal*.
 
 ## Update and uninstall
 
