@@ -278,18 +278,13 @@ func L(_ key: String, _ args: LArg...) -> String {
 }
 
 extension Lang {
-    /// The CZ/EN choice from the panel; until one is made, Czech only for a Czech system language.
+    /// The CZ/EN switch in the panel header.
     static var english: Bool {
-        get {
-            if CommandLine.arguments.contains("--en") { return true }   // this run only, nothing saved (screenshots)
-            if let saved = UserDefaults.standard.string(forKey: "language") { return saved == "en" }
-            return !(Locale.preferredLanguages.first ?? "en").hasPrefix("cs")
-        }
-        set { UserDefaults.standard.set(newValue ? "en" : "cs", forKey: "language") }
+        get { current == "en" }
+        set { saved = newValue ? "en" : "cs" }
     }
 }
 
-func tr(_ cs: String, _ en: String) -> String { Lang.english ? en : cs }
 
 // MARK: - Data
 
@@ -303,9 +298,9 @@ struct LimitItem: Identifiable {
 
     var label: String {
         switch kind {
-        case "session": return "Session (5 h)"
-        case "weekly_all": return tr("Týden – vše", "Week – all")
-        default: return tr("Týden – ", "Week – ") + (model ?? kind)
+        case "session": return L("Session (5 h)")
+        case "weekly_all": return L("Week – all")
+        default: return L("Week – %@", model ?? kind)
         }
     }
 }
@@ -595,12 +590,11 @@ enum HandoffScanner {
 func contextAdvice(_ s: SessionInfo) -> String {
     let urgent = s.contextLevel >= 2
     if let cmd = s.handoffCommand {
-        return urgent ? tr("Teď je čas na \(cmd) a novou session.", "Time for \(cmd) and a new session.")
-                      : tr("Po tomhle kroku předej práci přes \(cmd) a pokračuj v nové session.",
-                           "After this step, hand off with \(cmd) and carry on in a new session.")
+        return urgent ? L("Time for %@ and a new session.", cmd)
+                      : L("After this step, hand off with %@ and carry on in a new session.", cmd)
     }
-    return urgent ? tr("Blíží se auto-compact. Zadej /compact, nebo začni novou session.", "Auto-compact is close. Run /compact or start a new session.")
-                  : tr("Na nový úkol je lepší nová session (nebo /compact).", "A new task is better in a new session (or /compact).")
+    return urgent ? L("Auto-compact is close. Run /compact or start a new session.")
+                  : L("A new task is better in a new session (or /compact).")
 }
 
 /// The parts of Claude Code's `~/.claude/settings.json` the widget uses, re-read when the file changes.
@@ -754,7 +748,7 @@ struct MemStats {
     var unreadable = 0
 
     var usedFraction: Double { total > 0 ? Double(used) / Double(total) : 0 }
-    var pressureText: String { pressure >= 4 ? tr("kritické", "critical") : pressure >= 2 ? tr("zvýšené", "elevated") : tr("normální", "normal") }
+    var pressureText: String { pressure >= 4 ? L("critical") : pressure >= 2 ? L("elevated") : L("normal") }
 }
 
 enum MemScanner {
@@ -835,7 +829,7 @@ enum MemScanner {
     static func groupName(_ path: String) -> String {
         // Claude Code installs as ~/.local/share/claude/versions/<version>
         if path.contains("/claude/versions/") || (path as NSString).lastPathComponent == "claude" { return "claude" }
-        if path.hasSuffix("com.apple.Virtualization.VirtualMachine") { return tr("Virtuální stroj (Claude Cowork)", "Virtual machine (Claude Cowork)") }
+        if path.hasSuffix("com.apple.Virtualization.VirtualMachine") { return L("Virtual machine (Claude Cowork)") }
         if let r = path.range(of: ".app/") {
             let app = String(path[..<r.lowerBound])
             return (app as NSString).lastPathComponent
@@ -895,8 +889,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     /// The test button: shown whatever the switches and quiet hours say, to check that macOS lets it through.
     func sendTest() {
-        deliver(title: tr("Claude usage widget", "Claude usage widget"),
-                body: tr("Takhle budou vypadat upozornění widgetu.", "This is how the widget's notifications look."))
+        deliver(title: "Claude usage widget",
+                body: L("This is how the widget's notifications look."))
     }
 
     func setUp() {
@@ -905,8 +899,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         c.delegate = self
         c.requestAuthorization(options: [.alert, .sound]) { _, _ in }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        copyTitles = Set(([HandoffSupport.command(cwd: home), "/compact"].compactMap { $0 }.map { tr("Zkopírovat \($0)", "Copy \($0)") })
-                         + [tr("Zkopírovat pokyn", "Copy the prompt")])
+        copyTitles = Set(([HandoffSupport.command(cwd: home), "/compact"].compactMap { $0 }.map { L("Copy %@", $0) })
+                         + [L("Copy the prompt")])
         registerCategories()
     }
 
@@ -952,7 +946,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     /// Categories give a notification its buttons. One per command, so the button can name it.
     private func registerCategories() {
-        let show = UNNotificationAction(identifier: "show", title: tr("Ukázat session", "Show the session"))
+        let show = UNNotificationAction(identifier: "show", title: L("Show the session"))
         var cats: Set<UNNotificationCategory> = [UNNotificationCategory(identifier: "session", actions: [show], intentIdentifiers: [])]
         for t in copyTitles {
             cats.insert(UNNotificationCategory(identifier: "copy:" + t, actions: [UNNotificationAction(identifier: "copy", title: t), show],
@@ -967,7 +961,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             c.title = title; c.body = body; c.sound = .default
             var wait: TimeInterval = 0
             if let copy {
-                let t = copyTitle ?? tr("Zkopírovat \(copy)", "Copy \(copy)")
+                let t = copyTitle ?? L("Copy %@", copy)
                 if !copyTitles.contains(t) { copyTitles.insert(t); registerCategories(); wait = 1 }
                 c.categoryIdentifier = "copy:" + t
                 c.userInfo["copy"] = copy
@@ -1256,9 +1250,8 @@ final class UsageStore: ObservableObject {
                 self.scanningMem = false
                 if m.pressure >= 4, let top = m.apps.first {
                     let hour = Int(Date().timeIntervalSince1970) / 3600
-                    Notifier.shared.send(.memory, key: "mem-\(hour)", title: tr("Kritické zatížení paměti", "Critical memory pressure"),
-                                         body: tr("Nejvíc bere \(top.id) (\(gb(top.bytes))). Swap \(gb(m.swap)).",
-                                                  "\(top.id) uses the most (\(gb(top.bytes))). Swap \(gb(m.swap))."))
+                    Notifier.shared.send(.memory, key: "mem-\(hour)", title: L("Critical memory pressure"),
+                                         body: L("%@ uses the most (%@). Swap %@.", top.id, gb(top.bytes), gb(m.swap)))
                 }
             }
         }
@@ -1295,9 +1288,8 @@ final class UsageStore: ObservableObject {
             } else if let since = busySince.removeValue(forKey: s.id), !first, let was, was != "idle" {
                 let worked = now.timeIntervalSince(since)
                 if worked >= Notifier.shared.finishedAfter {
-                    Notifier.shared.send(.finished, title: tr("\(s.name) čeká na tebe", "\(s.name) is waiting for you"),
-                                         body: tr("Session v \(s.folder) dokončila práci po \(duration(worked)).",
-                                                  "Session in \(s.folder) finished after \(duration(worked))."),
+                    Notifier.shared.send(.finished, title: L("%@ is waiting for you", s.name),
+                                         body: L("Session in %@ finished after %@.", s.folder, duration(worked)),
                                          session: s.id)
                 }
             }
@@ -1309,7 +1301,7 @@ final class UsageStore: ObservableObject {
             if s.contextLevel == 2 { Notifier.shared.markSent("ctx-\(s.id)-1") }
             for level in [1, 2] where s.contextLevel == level {
                 Notifier.shared.send(.context, key: "ctx-\(s.id)-\(level)",
-                                     title: tr("Kontext \(s.name): \(Int(s.contextPercent)) %", "Context \(s.name): \(Int(s.contextPercent))%"),
+                                     title: L("Context %@: %d%%", s.name, Int(s.contextPercent)),
                                      body: contextAdvice(s), session: s.id, copy: s.handoffCommand ?? "/compact")
             }
         }
@@ -1322,10 +1314,10 @@ final class UsageStore: ObservableObject {
         for h in handoffs where h.ready && h.next == nil && now.timeIntervalSince(h.created) < 30 * 60 {
             guard let src = list.first(where: { $0.id == h.source }) else { continue }
             Notifier.shared.send(.handoff, key: "handoff-\(h.id)",
-                                 title: tr("Handoff připraven: \(src.name)", "Handoff ready: \(src.name)"),
-                                 body: h.title + "\n" + (src.isDesktop ? tr("Vlož pokyn do nové session.", "Paste the prompt into a new session.")
-                                                                       : tr("Nová session ho najde v panelu.", "Start the new session from the panel.")),
-                                 session: src.id, copy: handoffPrompt(h), copyTitle: tr("Zkopírovat pokyn", "Copy the prompt"))
+                                 title: L("Handoff ready: %@", src.name),
+                                 body: h.title + "\n" + (src.isDesktop ? L("Paste the prompt into a new session.")
+                                                                       : L("Start the new session from the panel.")),
+                                 session: src.id, copy: handoffPrompt(h), copyTitle: L("Copy the prompt"))
         }
     }
 
@@ -1334,14 +1326,14 @@ final class UsageStore: ObservableObject {
             guard let hit = limitHit(l), hit != .distantFuture, hit.timeIntervalSinceNow < 2 * 86400, let f = forecast(l) else { continue }
             let stamp = Int(l.resetsAt?.timeIntervalSince1970 ?? 0) / 3600
             Notifier.shared.send(.weeklyPace, key: "pace-\(l.id)-\(stamp)",
-                                 title: tr("Týdenní limit dojde před resetem", "Weekly limit will run out before the reset"),
+                                 title: L("Weekly limit will run out before the reset"),
                                  body: f + " · " + resetText(l.resetsAt) + ".")
         }
         for l in limits where l.id.hasSuffix("session") || l.id.hasSuffix("weekly_all") {
             let stamp = Int(l.resetsAt?.timeIntervalSince1970 ?? 0) / 3600
             for t in Notifier.shared.limitWarnings where l.percent >= t {
                 Notifier.shared.send(.limit, key: "lim-\(l.id)-\(Int(t))-\(stamp)",
-                                     title: tr("\(l.label): \(Int(l.percent)) % limitu", "\(l.label): \(Int(l.percent))% of limit"),
+                                     title: L("%@: %d%% of limit", l.label, Int(l.percent)),
                                      body: capFirst(resetText(l.resetsAt)) + ".")
             }
         }
@@ -1349,9 +1341,8 @@ final class UsageStore: ObservableObject {
         let (state, back) = LimitBack.check(limits, state: d.dictionary(forKey: LimitBack.stateKey) as? [String: Double] ?? [:])
         d.set(state, forKey: LimitBack.stateKey)
         for l in back {
-            Notifier.shared.send(.limitBack, title: tr("\(l.label): limit je zpět", "\(l.label): limit is back"),
-                                 body: tr("Limit se resetoval, teď je na \(Int(l.percent)) %. Můžeš pokračovat.",
-                                          "The limit has reset and is at \(Int(l.percent))% now. You can carry on."))
+            Notifier.shared.send(.limitBack, title: L("%@: limit is back", l.label),
+                                 body: L("The limit has reset and is at %d%% now. You can carry on.", Int(l.percent)))
         }
         // fetch right after the earliest reset, so the notification doesn't wait up to 5 minutes for the timer
         backTimer?.invalidate(); backTimer = nil
@@ -1369,35 +1360,32 @@ final class UsageStore: ObservableObject {
         if let sess = limits.first(where: { $0.id.hasSuffix("session") }), let hit = limitHit(sess), hit != .distantFuture,
            let f = forecast(sess) {
             out.append(Tip(id: "pace", icon: "speedometer",
-                           text: f + tr(" – zvolni, nebo dej lehčí úkoly menšímu modelu.", " – slow down or give lighter tasks to a smaller model."),
+                           text: L("%@ – slow down or give lighter tasks to a smaller model.", f),
                            urgent: true))
         }
         // the ring already says when the week runs out; the tip only when it is under a day away
         if let w = limits.first(where: { $0.id.hasSuffix("weekly_all") }), let hit = limitHit(w), hit != .distantFuture,
            hit.timeIntervalSinceNow < 86400, let f = forecast(w) {
             out.append(Tip(id: "week-pace", icon: "calendar.badge.exclamationmark",
-                           text: f + tr(" (\(resetText(w.resetsAt))). Uber, nebo přesuň práci na menší model.",
-                                        " (\(resetText(w.resetsAt))). Ease off or move work to a smaller model."),
+                           text: L("%@ (%@). Ease off or move work to a smaller model.", f, resetText(w.resetsAt)),
                            urgent: true))
         } else if let w = limits.first(where: { $0.id.hasSuffix("weekly_all") }), w.percent >= 70 {
-            out.append(Tip(id: "week", icon: "calendar", text: tr("Týdenní limit \(Int(w.percent)) % – \(resetText(w.resetsAt)).",
-                                                                 "Weekly limit \(Int(w.percent))% – \(resetText(w.resetsAt))."), urgent: w.percent >= 90))
+            out.append(Tip(id: "week", icon: "calendar", text: L("Weekly limit %d%% – %@.", Int(w.percent), resetText(w.resetsAt)), urgent: w.percent >= 90))
         }
         for s in sessions {
             if s.contextLevel >= 1 {
                 out.append(Tip(id: "ctx-\(s.id)", icon: "rectangle.stack.badge.minus",
-                               text: tr("\(s.name): kontext \(Int(s.contextPercent)) %. ", "\(s.name): context \(Int(s.contextPercent))%. ") + contextAdvice(s),
+                               text: L("%@: context %d%%. %@", s.name, Int(s.contextPercent), contextAdvice(s)),
                                urgent: s.contextLevel >= 2))
             }
         }
         if mem.pressure >= 2 {
             let idleCC = sessions.filter { $0.status == "idle" && $0.idleFor > 3600 }
             let idleBytes = idleCC.reduce(UInt64(0)) { $0 + (mem.perPid[$1.pid] ?? 0) }
-            var t = tr("Paměť pod tlakem (\(mem.pressureText), swap \(gb(mem.swap))).", "Memory under pressure (\(mem.pressureText), swap \(gb(mem.swap))).")
-            if let top = mem.apps.first { t += tr(" Nejvíc: \(top.id) \(gb(top.bytes)).", " Top: \(top.id) \(gb(top.bytes)).") }
+            var t = L("Memory under pressure (%@, swap %@).", mem.pressureText, gb(mem.swap))
+            if let top = mem.apps.first { t += " " + L("Top: %@ %@.", top.id, gb(top.bytes)) }
             if idleBytes > 300_000_000 {
-                t += tr(" " + csCount(idleCC.count, "session nečinná", "session nečinné", "session nečinných") + " přes 1 h drží \(gb(idleBytes)) – zavři je.",
-                        " \(idleCC.count) \(idleCC.count == 1 ? "session" : "sessions") idle for over 1 h hold \(gb(idleBytes)) – close them.")
+                t += " " + L("%d sessions idle for over 1 h hold %@ – close them.", idleCC.count, gb(idleBytes))
             }
             out.append(Tip(id: "mem", icon: "memorychip", text: t, urgent: mem.pressure >= 4))
         }
@@ -1405,8 +1393,7 @@ final class UsageStore: ObservableObject {
         if !cold.isEmpty {
             let names = cold.prefix(3).map(\.name).joined(separator: ", ") + (cold.count > 3 ? " +\(cold.count - 3)" : "")
             out.append(Tip(id: "cache", icon: "snowflake",
-                           text: tr("Vychladlá cache: \(names). Další zpráva znovu načte celý kontext (150k+). Na nové téma raději novou session.",
-                                     "Cold cache: \(names). The next message re-reads the whole context (150k+). For a new topic, start a new session."),
+                           text: L("Cold cache: %@. The next message re-reads the whole context (150k+). For a new topic, start a new session.", names),
                            urgent: false))
         }
         return out
@@ -1610,8 +1597,7 @@ enum RemoteUsage {
 
     static func rateLimited(_ until: Date) -> WidgetError {
         let at = until.formatted(date: .omitted, time: .shortened)
-        return WidgetError(message: tr("Claude teď omezuje dotazy na limity (429). Zkusím to znovu v \(at).",
-                                       "Claude is rate-limiting usage requests (429). Trying again at \(at)."))
+        return WidgetError(message: L("Claude is rate-limiting usage requests (429). Trying again at %@.", at))
     }
 
     /// Runs `claude auth status` with the desktop app's env token removed, so the CLI uses (and refreshes)
@@ -1635,24 +1621,23 @@ enum RemoteUsage {
     }
 
     static func fetchOnce() async -> Swift.Result<Result, WidgetError> {
-        let relogin = tr("v Terminálu spusť claude a dej /login", "run claude in Terminal and /login")
+        let relogin = L("run claude in Terminal and /login")
         let (login, timedOut) = credentials()
         if timedOut {
-            return .failure(WidgetError(message: tr("Klíčenka neodpovídá (možná čeká dialog o přístupu). Zkusím to znovu.",
-                                                    "The Keychain isn't answering (maybe an access prompt is waiting). Will try again.")))
+            return .failure(WidgetError(message: L("The Keychain isn't answering (maybe an access prompt is waiting). Will try again.")))
         }
         guard let c = login else {
-            return .failure(WidgetError(message: tr("Nenalezen login Claude Code – ", "Claude Code login not found – ") + relogin, needsLogin: true))
+            return .failure(WidgetError(message: L("Claude Code login not found – %@", relogin), needsLogin: true))
         }
         // The desktop app passes its own token to its sessions and doesn't touch the Keychain item,
         // so the CLI login there can end (loginEnded, empty token) while Claude Code keeps working.
         guard let token = c["accessToken"] as? String, !token.isEmpty, c["loginEnded"] == nil else {
-            return .failure(WidgetError(message: tr("Login Claude Code CLI skončil – ", "Claude Code CLI login ended – ") + relogin, needsLogin: true))
+            return .failure(WidgetError(message: L("Claude Code CLI login ended – %@", relogin), needsLogin: true))
         }
         // refresh a little ahead of expiry, so the next 5-minute tick doesn't hit a dead token
         if let exp = c["expiresAt"] as? Double, exp > 0, exp / 1000 < Date().timeIntervalSince1970 + 300 {
             if exp / 1000 < Date().timeIntervalSince1970 {
-                return .failure(WidgetError(message: tr("Token vypršel – ", "Token expired – ") + relogin, tokenStale: true, needsLogin: true))
+                return .failure(WidgetError(message: L("Token expired – %@", relogin), tokenStale: true, needsLogin: true))
             }
             _ = refreshTokenViaCLI()   // still valid for a few minutes: use it now, the CLI renews it
         }
@@ -1671,7 +1656,7 @@ enum RemoteUsage {
             }
             rateLimitedUntil = nil
             if (resp as? HTTPURLResponse)?.statusCode == 401 {
-                return .failure(WidgetError(message: tr("Token odmítnut (401) – ", "Token rejected (401) – ") + relogin, tokenStale: true, needsLogin: true))
+                return .failure(WidgetError(message: L("Token rejected (401) – %@", relogin), tokenStale: true, needsLogin: true))
             }
             guard (resp as? HTTPURLResponse)?.statusCode == 200,
                   let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -1694,8 +1679,7 @@ enum RemoteUsage {
             return .success(Result(limits: items,
                                    plan: planName(c["subscriptionType"] as? String, c["rateLimitTier"] as? String)))
         } catch {
-            return .failure(WidgetError(message: tr("Anthropic není dostupný (offline?). Zkusím to znovu za 5 min.",
-                                                    "Can't reach Anthropic (offline?). Trying again in 5 min.")))
+            return .failure(WidgetError(message: L("Can't reach Anthropic (offline?). Trying again in 5 min.")))
         }
     }
 }
@@ -1884,14 +1868,14 @@ func compact(_ n: Int) -> String {
 func resetText(_ d: Date?) -> String {
     guard let d else { return "" }
     let secs = Int(d.timeIntervalSinceNow)
-    if secs <= 0 { return tr("reset teď", "resets now") }
+    if secs <= 0 { return L("resets now") }
     if secs < 86400 {
         let h = secs / 3600, m = (secs % 3600) / 60
-        let left = h > 0 ? "\(h) h \(m) min" : "\(m) min"
-        return tr("reset za ", "resets in ") + left
+        let left = h > 0 ? L("%d h %d min", h, m) : L("%d min", m)
+        return L("resets in %@", left)
     }
     let f = DateFormatter(); f.locale = Locale(identifier: Lang.english ? "en_US" : "cs_CZ"); f.dateFormat = "EEE H:mm"
-    return tr("reset ", "resets ") + f.string(from: d)
+    return L("resets %@", f.string(from: d))
 }
 
 extension String { var nonEmpty: String? { isEmpty ? nil : self } }
@@ -1945,17 +1929,12 @@ extension UsageStore {
 
 func capFirst(_ s: String) -> String { s.prefix(1).uppercased() + s.dropFirst() }
 
-/// A count with its Czech noun form: 1 → `one`, 2–4 → `few`, 0 and 5+ → `many` ("1 otevřená", "3 otevřené", "5 otevřených").
-func csCount(_ n: Int, _ one: String, _ few: String, _ many: String) -> String {
-    "\(n) " + (n == 1 ? one : (2...4).contains(n) ? few : many)
-}
-
 func duration(_ secs: TimeInterval) -> String {
     let t = Int(max(0, secs))
-    if t < 60 { return "\(t) s" }
-    if t < 3600 { return "\(t / 60) min" }
-    if t < 86400 { return "\(t / 3600) h \((t % 3600) / 60) min" }
-    return "\(t / 86400) d \((t % 86400) / 3600) h"
+    if t < 60 { return L("%d s", t) }
+    if t < 3600 { return L("%d min", t / 60) }
+    if t < 86400 { return L("%d h %d min", t / 3600, (t % 3600) / 60) }
+    return L("%d d %d h", t / 86400, (t % 86400) / 3600)
 }
 
 struct LimitSample: Codable { let t: Date; let p: Double }
@@ -2135,7 +2114,7 @@ enum StatusLine {
 
         let f = DateFormatter(); f.locale = Locale(identifier: Lang.english ? "en_US" : "cs_CZ")
         guard let cache else {
-            parts.append(paint(tr("limity ? (spusť ClaudeUsage)", "limits ? (start ClaudeUsage)"), .dim))
+            parts.append(paint(L("limits ? (start ClaudeUsage)"), .dim))
             return parts.joined(separator: " · ")
         }
         let age = now.timeIntervalSince(cache.fetchedAt)
@@ -2148,17 +2127,17 @@ enum StatusLine {
             var s = paint(text, l.percent >= 90 ? .alert : l.percent >= 70 ? .warn : .limit)
             if let hit = l.runsOutAt, hit > now, hit < (l.resetsAt ?? .distantFuture) {
                 f.dateFormat = l.kind == "session" ? "H:mm" : "EEE H:mm"
-                s += " " + paint(tr("↘ dojde ", "↘ runs out ") + f.string(from: hit), .warn)
+                s += " " + paint(L("↘ runs out %@", f.string(from: hit)), .warn)
             }
             return s
         }
         parts.append(limit("5h", cache.limits.first { $0.kind == "session" }))
-        parts.append(limit(tr("týden", "week"), cache.limits.first { $0.kind == "weekly_all" }))
+        parts.append(limit(L("week"), cache.limits.first { $0.kind == "weekly_all" }))
         // per-model weekly limits only when they matter
         for l in cache.limits where l.kind != "session" && l.kind != "weekly_all" && l.percent >= 70 {
-            parts.append(limit(tr("týden ", "week ") + (l.model ?? l.kind), l))
+            parts.append(limit(L("week %@", l.model ?? l.kind), l))
         }
-        if stale { parts.append(paint(tr("před \(duration(age))", "\(duration(age)) old"), .dim)) }
+        if stale { parts.append(paint(L("%@ old", duration(age)), .dim)) }
         return parts.joined(separator: " · ")
     }
 
@@ -2215,9 +2194,9 @@ struct DailyBudget {
 
     /// "≈ 13 % denně do resetu" / "≈ 13% a day to last"; `short` drops the tail (desktop card).
     func text(short: Bool = false) -> String {
-        if lastDay { return short ? tr("zbývá \(Int(left)) %", "\(Int(left))% left") : tr("zbývá \(Int(left)) % do resetu", "\(Int(left))% left until reset") }
+        if lastDay { return short ? L("%d%% left", Int(left)) : L("%d%% left until reset", Int(left)) }
         let n = perDay < 0.5 ? "< 1" : "≈ \(Int(perDay.rounded()))"
-        return short ? tr("\(n) % denně", "\(n)% a day") : tr("\(n) % denně do resetu", "\(n)% a day to last")
+        return short ? L("%@%% a day", n) : L("%@%% a day to last", n)
     }
 }
 
@@ -2235,21 +2214,21 @@ func dailyBudget(_ item: LimitItem, now: Date = Date()) -> DailyBudget? {
 /// (text, runs out before the reset)
 func shortForecast(_ item: LimitItem) -> (String, Bool)? {
     guard let hit = limitHit(item) else { return nil }
-    if hit == .distantFuture { return (tr("tímto tempem vystačí", "lasts at this pace"), false) }
-    if item.kind == "session" { return (tr("dojde v ", "runs out at ") + hit.formatted(date: .omitted, time: .shortened), true) }
+    if hit == .distantFuture { return (L("lasts at this pace"), false) }
+    if item.kind == "session" { return (L("runs out at %@", hit.formatted(date: .omitted, time: .shortened)), true) }
     let f = DateFormatter(); f.locale = Locale(identifier: Lang.english ? "en_US" : "cs_CZ"); f.dateFormat = "EEE H:mm"
-    return (tr("dojde ", "runs out ") + f.string(from: hit), true)
+    return (L("runs out %@", f.string(from: hit)), true)
 }
 
 func forecast(_ item: LimitItem) -> String? {
     guard let hit = limitHit(item) else { return nil }
-    if hit == .distantFuture { return tr("Tímto tempem vystačíš do resetu", "At this pace you'll last until the reset") }
+    if hit == .distantFuture { return L("At this pace you'll last until the reset") }
     if item.kind == "session" {
-        return tr("Tímto tempem limit v ", "At this pace you'll hit the limit at ") + hit.formatted(date: .omitted, time: .shortened)
+        return L("At this pace you'll hit the limit at %@", hit.formatted(date: .omitted, time: .shortened))
     }
     let f = DateFormatter(); f.locale = Locale(identifier: Lang.english ? "en_US" : "cs_CZ"); f.dateFormat = "EEE H:mm"
-    let name = item.model.map { tr("týdenní limit \($0)", "the weekly \($0) limit") } ?? tr("týdenní limit", "the weekly limit")
-    return tr("Tímto tempem dojde \(name) v ", "At this pace \(name) runs out on ") + f.string(from: hit)
+    let name = item.model.map { L("the weekly %@ limit", $0) } ?? L("the weekly limit")
+    return L("At this pace %@ runs out on %@", name, f.string(from: hit))
 }
 
 func usageColor(_ p: Double) -> Color {
@@ -2305,14 +2284,13 @@ struct UpdateBanner: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Label(tr("Nová verze \(release.version)", "New version \(release.version)"), systemImage: "arrow.down.circle.fill")
+                Label(L("New version %@", release.version), systemImage: "arrow.down.circle.fill")
                     .font(.system(size: 11.5, weight: .semibold))
                 Spacer()
-                Button(tr("Co je nového", "What's new")) { NSWorkspace.shared.open(release.url) }
+                Button(L("What's new")) { NSWorkspace.shared.open(release.url) }
                     .buttonStyle(.plain).font(.system(size: 10.5, weight: .medium)).foregroundStyle(usageColor(0))
             }
-            Text(LocalizedStringKey(tr("Aktualizace: v repu `git pull && ./install.sh`, nebo řekni Claudovi „update the Claude usage widget“.",
-                                       "To update: `git pull && ./install.sh` in the repo, or ask Claude to \"update the Claude usage widget\".")))
+            Text(LocalizedStringKey(L("To update: `git pull && ./install.sh` in the repo, or ask Claude to \"update the Claude usage widget\".")))
                 .font(.system(size: 10)).opacity(0.7).fixedSize(horizontal: false, vertical: true)
         }
         .padding(8)
@@ -2329,12 +2307,11 @@ struct NoLimits: View {
         VStack(spacing: 10) {
             Image(systemName: store.needsLogin ? "person.crop.circle.badge.exclamationmark" : "exclamationmark.triangle")
                 .font(.system(size: 26)).foregroundStyle(usageColor(0))
-            Text(store.needsLogin ? tr("Limity potřebují login Claude Code", "Plan limits need your Claude Code login")
-                                  : tr("Limity se nepodařilo načíst", "Couldn't load the plan limits"))
+            Text(store.needsLogin ? L("Plan limits need your Claude Code login")
+                                  : L("Couldn't load the plan limits"))
                 .font(.system(size: 13, weight: .semibold))
             Text(store.needsLogin
-                 ? LocalizedStringKey(tr("V Terminálu spusť `claude`, zadej `/login` a pak dej Zkusit znovu. Sessions, spotřeba a paměť níže fungují i bez něj.",
-                      "Run `claude` in Terminal, type `/login`, then Try again. Sessions, usage and memory below work without it."))
+                 ? LocalizedStringKey(L("Run `claude` in Terminal, type `/login`, then Try again. Sessions, usage and memory below work without it."))
                  : LocalizedStringKey(stringLiteral: error))
                 .font(.system(size: 11)).opacity(0.7).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             LimitsHelp(store: store)
@@ -2350,12 +2327,12 @@ struct LimitsHelp: View {
     var body: some View {
         HStack(spacing: 8) {
             if store.needsLogin {
-                Button(tr("Otevřít \(store.terminalName)", "Open \(store.terminalName)")) {
+                Button(L("Open %@", store.terminalName)) {
                     store.openTerminal(at: FileManager.default.homeDirectoryForCurrentUser.path)
                 }
                 .buttonStyle(.borderedProminent).tint(usageColor(0))
             }
-            Button(tr("Zkusit znovu", "Try again")) { store.refresh() }.buttonStyle(.bordered)
+            Button(L("Try again")) { store.refresh() }.buttonStyle(.bordered)
         }
         .controlSize(.small)
     }
@@ -2366,8 +2343,8 @@ struct StaleBanner: View {
     let updated: Date?
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Label(updated.map { tr("Limity jsou z ", "Limits are from ") + $0.formatted(date: .abbreviated, time: .shortened) }
-                    ?? tr("Limity nejsou aktuální", "Limits are out of date"),
+            Label(updated.map { L("Limits are from %@", $0.formatted(date: .abbreviated, time: .shortened)) }
+                    ?? L("Limits are out of date"),
                   systemImage: "exclamationmark.triangle.fill")
                 .font(.system(size: 11, weight: .semibold))
             Text(error).font(.system(size: 10.5)).opacity(0.85).fixedSize(horizontal: false, vertical: true)
@@ -2397,10 +2374,8 @@ struct BudgetLine: View {
             .foregroundStyle(budget.over ? usageColor(70) : muted)
             .labelStyle(TightLabel())
             .lineLimit(1).minimumScaleFactor(0.8)
-            .help(budget.over ? tr("Za posledních 24 h padlo víc, než kolik denně vychází do resetu.",
-                                   "The last 24 h used more than this a day; at that pace the limit runs out before the reset.")
-                              : tr("Kolik limitu můžeš denně využít, aby vydržel do resetu.",
-                                   "How much of the limit you can use a day so it lasts until the reset."))
+            .help(budget.over ? L("The last 24 h used more than this a day; at that pace the limit runs out before the reset.")
+                              : L("How much of the limit you can use a day so it lasts until the reset."))
     }
 }
 
@@ -2457,9 +2432,9 @@ struct WeekChart: View {
             let points = samples.map { ($0.t, $0.p) } + [(Date(), item.percent)]
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text(tr("Týden – průběh", "Week – progress")).font(.system(size: 10, weight: .medium)).opacity(0.6)
+                    Text(L("Week – progress")).font(.system(size: 10, weight: .medium)).opacity(0.6)
                     Spacer()
-                    Text(tr("- - rovnoměrné tempo", "- - even pace")).font(.system(size: 10)).opacity(0.6)
+                    Text(L("- - even pace")).font(.system(size: 10)).opacity(0.6)
                 }
                 GeometryReader { g in
                     let w = g.size.width, h = g.size.height
@@ -2525,7 +2500,7 @@ struct SubagentRow: View {
                     Text(duration((a.running ? Date() : (a.end ?? st)).timeIntervalSince(st)))
                         .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                 }
-                Text(tr("\(compact(a.tokens)) tok · \(a.toolCalls) nástr.", "\(compact(a.tokens)) tok · \(a.toolCalls) tools")).font(.system(size: 10)).opacity(0.6)
+                Text(L("%@ tok · %d tools", compact(a.tokens), a.toolCalls)).font(.system(size: 10)).opacity(0.6)
             }.fixedSize()
         }
     }
@@ -2549,10 +2524,10 @@ struct ContextBar: View {
                 .font(.system(size: 10, design: .rounded)).opacity(0.65)
             if s.cacheExpired {
                 Image(systemName: "snowflake").font(.system(size: 9)).opacity(0.6)
-                    .help(tr("Cache vypršela – další zpráva znovu načte celý kontext", "Cache expired – the next message re-reads the whole context"))
+                    .help(L("Cache expired – the next message re-reads the whole context"))
             }
         }
-        .help(tr("Kontext \(Int(s.contextPercent)) %", "Context \(Int(s.contextPercent))%") + " · \(s.context.model) · cache TTL \(Int(s.context.cacheTTL / 60)) min")
+        .help(L("Context %d%%", Int(s.contextPercent)) + " · \(s.context.model) · cache TTL \(Int(s.context.cacheTTL / 60)) min")
     }
 }
 
@@ -2592,9 +2567,9 @@ struct MemorySection: View {
         VStack(alignment: .leading, spacing: 10) {
             Button { withAnimation(.snappy) { store.memOpen.toggle() } } label: {
                 HStack(spacing: 6) {
-                    Text(tr("MAC · PAMĚŤ", "MAC · MEMORY")).font(.system(size: 10, weight: .semibold)).kerning(0.8).opacity(0.6)
+                    Text(L("MAC · MEMORY")).font(.system(size: 10, weight: .semibold)).kerning(0.8).opacity(0.6)
                     Circle().fill(pressureColor).frame(width: 7, height: 7)
-                    Text(tr("tlak ", "pressure ") + m.pressureText).font(.system(size: 10.5)).foregroundStyle(pressureColor).lineLimit(1)
+                    Text(L("pressure %@", m.pressureText)).font(.system(size: 10.5)).foregroundStyle(pressureColor).lineLimit(1)
                     Spacer(minLength: 4)
                     Text(String(format: "%.1f / %.0f GB", Double(m.used) / 1_073_741_824, Double(m.total) / 1_073_741_824))
                         .font(.system(size: 10.5, weight: .semibold, design: .rounded)).lineLimit(1).fixedSize()
@@ -2617,7 +2592,7 @@ struct MemorySection: View {
             }.frame(height: 6)
 
             // swap goes under the legend when the row has no room for it
-            let swap = Text("swap \(gb(m.swap))").font(.system(size: 10)).lineLimit(1).fixedSize()
+            let swap = Text(L("swap %@", gb(m.swap))).font(.system(size: 10)).lineLimit(1).fixedSize()
                 .foregroundStyle(m.swap > 4_000_000_000 ? Color.orange : Color.primary.opacity(0.6))
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) { legends(m); Spacer(minLength: 0); swap }
@@ -2640,25 +2615,25 @@ struct MemorySection: View {
                     }
                 }
                 HStack {
-                    Text(m.unreadable > 0 ? tr(csCount(m.unreadable, "systémový proces", "systémové procesy", "systémových procesů") + " (root) nelze přečíst", "\(m.unreadable) system processes (root) can't be read") : "").font(.system(size: 10)).opacity(0.6)
+                    Text(m.unreadable > 0 ? L("%d system processes (root) can't be read", m.unreadable) : "").font(.system(size: 10)).opacity(0.6)
                     Spacer()
-                    Button(tr("Monitor aktivity", "Activity Monitor")) {
+                    Button(L("Activity Monitor")) {
                         NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
                     }.buttonStyle(.plain).font(.system(size: 10)).foregroundStyle(usageColor(0))
                 }
             }
             HStack {
-                Text(tr("Karta na ploše", "Desktop card"))
+                Text(L("Desktop card"))
                 Spacer()
-                MiniSwitch(on: $store.desktopCard, label: tr("Karta na ploše", "Desktop card"))
+                MiniSwitch(on: $store.desktopCard, label: L("Desktop card"))
             }.font(.system(size: 10.5))
         }
     }
 
     @ViewBuilder func legends(_ m: MemStats) -> some View {
-        legend(Color(red: 0.4, green: 0.7, blue: 1), tr("aplikace", "app"), m.app)
-        legend(Color(red: 0.75, green: 0.55, blue: 1), tr("pevná", "wired"), m.wired)
-        legend(Color(red: 1, green: 0.72, blue: 0.3), tr("komprese", "compressed"), m.compressed)
+        legend(Color(red: 0.4, green: 0.7, blue: 1), L("app"), m.app)
+        legend(Color(red: 0.75, green: 0.55, blue: 1), L("wired"), m.wired)
+        legend(Color(red: 1, green: 0.72, blue: 0.3), L("compressed"), m.compressed)
     }
 
     func legend(_ c: Color, _ label: String, _ b: UInt64) -> some View {
@@ -2685,9 +2660,9 @@ enum DeskSize: String, CaseIterable, Identifiable {
     }
     var title: String {
         switch self {
-        case .small: return tr("Malá", "Small")
-        case .medium: return tr("Střední", "Medium")
-        case .large: return tr("Velká", "Large")
+        case .small: return L("Small")
+        case .medium: return L("Medium")
+        case .large: return L("Large")
         }
     }
     static let minSize = CGSize(width: 230, height: 200)
@@ -2766,21 +2741,21 @@ struct DesktopCard: View {
                 ResizeGrip(size: size) { store.deskSize = DeskSize.clamp($0) }
             }
             .frame(width: 22, height: 22)
-                .help(tr("Táhni pro změnu velikosti", "Drag to resize"))
+                .help(L("Drag to resize"))
         }
         .padding(10)
         .contextMenu {
             ForEach(DeskPart.allCases) { p in Toggle(p.title, isOn: store.deskShows(p)) }
-            Picker(tr("Velikost", "Size"), selection: store.deskPreset) {
+            Picker(L("Size"), selection: store.deskPreset) {
                 ForEach(DeskSize.allCases) { Text($0.title).tag(Optional($0)) }
             }
             Divider()
             if parts.contains(.memory) {
-                Button(tr("Monitor aktivity", "Activity Monitor")) {
+                Button(L("Activity Monitor")) {
                     NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
                 }
             }
-            Button(tr("Skrýt kartu na ploše", "Hide desktop card")) { store.desktopCard = false }
+            Button(L("Hide desktop card")) { store.desktopCard = false }
         }
     }
 
@@ -2894,7 +2869,7 @@ struct DeskLimits: View {
         VStack(alignment: .leading, spacing: 10) {
             DeskHeader(symbol: "sparkle", tint: usageColor(0), title: "Claude", badge: store.plan.nonEmpty)
             if rings.isEmpty {
-                Text(store.error ?? tr("Načítám…", "Loading…")).font(.system(size: 10.5)).opacity(0.7)
+                Text(store.error ?? L("Loading…")).font(.system(size: 10.5)).opacity(0.7)
                     .lineLimit(3).fixedSize(horizontal: false, vertical: true)
             } else {
                 HStack(alignment: .top, spacing: 8) {
@@ -2961,15 +2936,15 @@ struct DeskSessions: View {
     var body: some View {
         let busy = list.filter { $0.status != "idle" }.count
         VStack(alignment: .leading, spacing: 9) {
-            DeskHeader(symbol: "terminal.fill", tint: Color(red: 0.35, green: 0.9, blue: 0.5), title: "Sessions",
-                       badge: list.isEmpty ? nil : tr("aktivní \(busy)/\(list.count)", "active \(busy)/\(list.count)"),
+            DeskHeader(symbol: "terminal.fill", tint: Color(red: 0.35, green: 0.9, blue: 0.5), title: L("Sessions"),
+                       badge: list.isEmpty ? nil : L("active %d/%d", busy, list.count),
                        badgeTint: busy > 0 ? Color(red: 0.35, green: 0.9, blue: 0.5) : .white)
             if list.isEmpty {
-                Text(tr("Žádná otevřená session", "No open sessions")).font(.system(size: 10.5)).opacity(0.6)
+                Text(L("No open sessions")).font(.system(size: 10.5)).opacity(0.6)
             }
             ForEach(list.prefix(shown)) { DeskSessionRow(s: $0) }
             if list.count > shown {
-                Text(tr("+ " + csCount(list.count - shown, "další", "další", "dalších") + " v panelu", "+ \(list.count - shown) more in the panel"))
+                Text(L("+ %d more in the panel", list.count - shown))
                     .font(.system(size: 10)).opacity(0.6)
             }
         }
@@ -2980,9 +2955,9 @@ struct DeskSessionRow: View {
     let s: SessionInfo
     var statusText: String {
         switch s.status {
-        case "busy": return tr("pracuje", "working")
-        case "shell": return tr("příkaz", "command")
-        case "idle": return tr("čeká ", "waiting ") + duration(Date().timeIntervalSince(s.updatedAt))
+        case "busy": return L("working")
+        case "shell": return L("command")
+        case "idle": return L("waiting %@", duration(Date().timeIntervalSince(s.updatedAt)))
         default: return s.status
         }
     }
@@ -3006,7 +2981,7 @@ struct DeskSessionRow: View {
         .background(hot ? warn.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(hot ? warn.opacity(0.45) : .clear, lineWidth: 0.5))
         .padding(.horizontal, hot ? -6 : 0)
-        .help(hot ? tr("Kontext \(Int(s.contextPercent)) %. ", "Context \(Int(s.contextPercent))%. ") + contextAdvice(s) : s.folder)
+        .help(hot ? L("Context %d%%. %@", Int(s.contextPercent), contextAdvice(s)) : s.folder)
     }
 }
 
@@ -3019,7 +2994,7 @@ struct DeskMemory: View {
         let pc: Color = m.pressure >= 4 ? Color(red: 1, green: 0.38, blue: 0.35)
                       : m.pressure >= 2 ? Color(red: 1, green: 0.72, blue: 0.3) : Color(red: 0.35, green: 0.85, blue: 0.5)
         VStack(alignment: .leading, spacing: mode == .compact ? 6 : 9) {
-            DeskHeader(symbol: "memorychip", tint: pc, title: tr("Paměť", "Memory"), badge: m.pressureText, badgeTint: pc)
+            DeskHeader(symbol: "memorychip", tint: pc, title: L("Memory"), badge: m.pressureText, badgeTint: pc)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(String(format: "%.1f", Double(m.used) / 1_073_741_824))
                     .font(.system(size: mode == .compact ? 18 : 24, weight: .semibold, design: .rounded))
@@ -3027,7 +3002,7 @@ struct DeskMemory: View {
                 Spacer(minLength: 4)
                 Text(gb(m.swap)).font(.system(size: 12, weight: .semibold, design: .rounded))
                     .foregroundStyle(m.swap > 4_000_000_000 ? Color.orange : Color.white)
-                Text("swap").font(.system(size: 10)).opacity(0.6)
+                Text(L("swap")).font(.system(size: 10)).opacity(0.6)
             }
             if mode != .compact { MemSparkline(values: store.memHistory) }
             if mode == .full {
@@ -3050,7 +3025,7 @@ struct TipsSection: View {
     let tips: [Tip]
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SectionTitle(text: tr("DOPORUČENÍ", "TIPS"))
+            SectionTitle(text: L("TIPS"))
             ForEach(tips) { t in
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: t.icon).font(.system(size: 11))
@@ -3075,9 +3050,9 @@ struct SessionRow: View {
 
     var statusText: String {
         switch s.status {
-        case "busy": return tr("pracuje", "working")
-        case "shell": return tr("běží příkaz", "running a command")
-        case "idle": return tr("čeká · ", "waiting · ") + duration(Date().timeIntervalSince(s.updatedAt))
+        case "busy": return L("working")
+        case "shell": return L("running a command")
+        case "idle": return L("waiting · %@", duration(Date().timeIntervalSince(s.updatedAt)))
         default: return s.status
         }
     }
@@ -3097,7 +3072,7 @@ struct SessionRow: View {
                             Text(s.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
                             if !s.entrypoint.isEmpty {
                                 Image(systemName: s.isDesktop ? "macwindow" : "terminal").font(.system(size: 9)).opacity(0.55)
-                                    .help(s.isDesktop ? tr("V aplikaci Claude", "In the Claude app") : tr("V terminálu (CLI)", "In a terminal (CLI)"))
+                                    .help(s.isDesktop ? L("In the Claude app") : L("In a terminal (CLI)"))
                             }
                             if s.kind == "bg" {
                                 Text("BG").font(.system(size: 8, weight: .bold))
@@ -3126,29 +3101,27 @@ struct SessionRow: View {
             }
             if let h = continues {
                 HandoffLine(icon: "arrow.turn.down.right",
-                            text: tr("Pokračuje z „\(h.sourceName ?? "?")“", "Continues “\(h.sourceName ?? "?")”"), h: h)
+                            text: L("Continues “%@”", h.sourceName ?? "?"), h: h)
             }
             if let h = handedOff {
                 if let next = h.nextName {
-                    HandoffLine(icon: "arrow.right.circle", text: tr("Předáno do „\(next)“", "Handed off to “\(next)”"), h: h)
+                    HandoffLine(icon: "arrow.right.circle", text: L("Handed off to “%@”", next), h: h)
                 } else if !h.ready {
-                    HandoffLine(icon: "pencil.and.list.clipboard", text: tr("Handoff se zapisuje…", "Writing the handoff…"), h: h)
+                    HandoffLine(icon: "pencil.and.list.clipboard", text: L("Writing the handoff…"), h: h)
                 } else {
                     HStack(spacing: 6) {
-                        HandoffLine(icon: "doc.badge.arrow.up", text: tr("Handoff připraven", "Handoff ready"), h: h, tint: .green)
+                        HandoffLine(icon: "doc.badge.arrow.up", text: L("Handoff ready"), h: h, tint: .green)
                         Spacer(minLength: 4)
                         Button { store.startFromHandoff(h, desktop: s.isDesktop) } label: {
-                            Label(store.justCopied == handoffPrompt(h) ? tr("Zkopírováno", "Copied")
-                                  : s.isDesktop ? tr("Zkopírovat pokyn", "Copy the prompt") : tr("Nová session", "New session"),
+                            Label(store.justCopied == handoffPrompt(h) ? L("Copied")
+                                  : s.isDesktop ? L("Copy the prompt") : L("New session"),
                                   systemImage: store.justCopied == handoffPrompt(h) ? "checkmark" : s.isDesktop ? "doc.on.doc" : "plus.rectangle.on.rectangle")
                                 .fontWeight(.semibold).padding(.horizontal, 6).padding(.vertical, 2)
                                 .background(Color.green.opacity(0.18), in: Capsule())
                         }
                         .buttonStyle(.plain).font(.system(size: 10)).foregroundStyle(.green)
-                        .help(s.isDesktop ? tr("Zkopíruje pokyn k navázání; vlož ho do nové session v aplikaci Claude",
-                                               "Copies the prompt to continue; paste it into a new session in the Claude app")
-                                          : tr("Otevře \(store.terminalName) s novou session, která na handoff naváže (pokyn je i ve schránce)",
-                                               "Opens \(store.terminalName) with a new session that picks up the handoff (the prompt is on the clipboard too)"))
+                        .help(s.isDesktop ? L("Copies the prompt to continue; paste it into a new session in the Claude app")
+                                          : L("Opens %@ with a new session that picks up the handoff (the prompt is on the clipboard too)", store.terminalName))
                     }
                 }
             }
@@ -3156,10 +3129,10 @@ struct SessionRow: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Image(systemName: s.handoffCommand != nil ? "arrow.right.doc.on.clipboard" : "rectangle.stack.badge.minus")
                     Text(s.handoffCommand != nil
-                         ? (s.contextLevel >= 2 ? tr("Čas předat práci nové session", "Time to hand off to a new session")
-                                                : tr("Po tomhle kroku předej práci", "Hand off after this step"))
-                         : (s.contextLevel >= 2 ? tr("Blíží se auto-compact", "Auto-compact is close")
-                                                : tr("Na nový úkol nová session", "New task, new session")))
+                         ? (s.contextLevel >= 2 ? L("Time to hand off to a new session")
+                                                : L("Hand off after this step"))
+                         : (s.contextLevel >= 2 ? L("Auto-compact is close")
+                                                : L("New task, new session")))
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     CopyButton(text: s.handoffCommand ?? "/compact", store: store).fixedSize()   // never cut the command
@@ -3172,17 +3145,17 @@ struct SessionRow: View {
             if open {
                 VStack(alignment: .leading, spacing: 7) {
                     if s.subagents.isEmpty {
-                        Text(tr("Žádní subagenti", "No subagents")).font(.system(size: 10.5)).opacity(0.6)
+                        Text(L("No subagents")).font(.system(size: 10.5)).opacity(0.6)
                     } else {
                         ForEach(s.subagents.prefix(8)) { SubagentRow(a: $0) }
                         if s.subagents.count > 8 {
-                            Text(tr("+ " + csCount(s.subagents.count - 8, "další", "další", "dalších"), "+ \(s.subagents.count - 8) more")).font(.system(size: 10)).opacity(0.6)
+                            Text(L("+ %d more", s.subagents.count - 8)).font(.system(size: 10)).opacity(0.6)
                         }
                     }
                     HStack(spacing: 12) {
-                        Button(tr("Otevřít složku", "Open folder")) { NSWorkspace.shared.open(URL(fileURLWithPath: s.cwd)) }
-                        Button(tr("Otevřít v \(store.terminalName)", "Open in \(store.terminalName)")) { store.openTerminal(at: s.cwd) }
-                            .help(tr("Nové okno terminálu ve složce session", "A new terminal window in the session's folder"))
+                        Button(L("Open folder")) { NSWorkspace.shared.open(URL(fileURLWithPath: s.cwd)) }
+                        Button(L("Open in %@", store.terminalName)) { store.openTerminal(at: s.cwd) }
+                            .help(L("A new terminal window in the session's folder"))
                         Text(verbatim: "PID \(s.pid)").opacity(0.6)
                     }
                     .font(.system(size: 10)).buttonStyle(.plain).foregroundStyle(usageColor(0))
@@ -3202,14 +3175,13 @@ struct HandoffLine: View {
     var body: some View {
         Label(text, systemImage: icon).lineLimit(1).font(.system(size: 10)).foregroundStyle(tint)
             .padding(.leading, 15)
-            .help("Handoff: \(h.title)\n\(h.fileName) · \(duration(Date().timeIntervalSince(h.created))) " + tr("zpět", "ago"))
+            .help("Handoff: \(h.title)\n\(h.fileName) · " + L("%@ ago", duration(Date().timeIntervalSince(h.created))))
     }
 }
 
 /// The prompt that starts a new session from a handoff.
 func handoffPrompt(_ h: Handoff) -> String {
-    tr("Navaž na práci podle handoffu \(h.id): přečti ho celý, ověř, že pořád platí, a pokračuj prvním dalším krokem.",
-       "Continue the work from the handoff \(h.id): read it in full, check that it still holds, and start with its first next step.")
+    L("Continue the work from the handoff %@: read it in full, check that it still holds, and start with its first next step.", h.id)
 }
 
 /// A small button that copies `text` and says so for a moment.
@@ -3228,13 +3200,13 @@ struct CopyButton: View {
                 if store.justCopied == text { withAnimation(.snappy) { store.justCopied = nil } }
             }
         } label: {
-            Label(copied ? tr("Zkopírováno", "Copied") : (label ?? text), systemImage: copied ? "checkmark" : "doc.on.doc")
+            Label(copied ? L("Copied") : (label ?? text), systemImage: copied ? "checkmark" : "doc.on.doc")
                 .labelStyle(.titleAndIcon).fontWeight(.semibold).lineLimit(1)
                 .padding(.horizontal, 6).padding(.vertical, 2)
                 .background(Color.primary.opacity(0.09), in: Capsule())
         }
         .buttonStyle(.plain)
-        .help(tr("Zkopírovat do schránky a vložit do session", "Copy to the clipboard and paste it into the session"))
+        .help(L("Copy to the clipboard and paste it into the session"))
     }
 }
 
@@ -3246,26 +3218,25 @@ struct SessionsSection: View {
         if store.sessions.isEmpty {
             // nothing to unfold: say so instead of an expandable "0 open · 0 active"
             HStack {
-                Text("SESSIONS").font(.system(size: 10, weight: .semibold)).kerning(0.8).opacity(0.6)
-                Text(tr("Žádná otevřená session Claude Code", "No open Claude Code sessions")).font(.system(size: 10.5)).opacity(0.6).lineLimit(1)
+                Text(L("SESSIONS")).font(.system(size: 10, weight: .semibold)).kerning(0.8).opacity(0.6)
+                Text(L("No open Claude Code sessions")).font(.system(size: 10.5)).opacity(0.6).lineLimit(1)
                 Spacer(minLength: 0)
             }
         } else {
         VStack(alignment: .leading, spacing: 10) {
             Button { withAnimation(.snappy) { store.sessionsOpen.toggle() } } label: {
                 HStack(spacing: 4) {
-                    Text("SESSIONS").font(.system(size: 10, weight: .semibold)).kerning(0.8).opacity(0.6).fixedSize()
-                    let counts = Text(tr(csCount(store.sessions.count, "otevřená", "otevřené", "otevřených") + " · " + csCount(busy, "aktivní", "aktivní", "aktivních"),
-                                         "\(store.sessions.count) open · \(busy) active")).font(.system(size: 10.5)).opacity(0.75).lineLimit(1)
+                    Text(L("SESSIONS")).font(.system(size: 10, weight: .semibold)).kerning(0.8).opacity(0.6).fixedSize()
+                    let counts = Text(L("%d open", store.sessions.count) + " · " + L("%d active", busy)).font(.system(size: 10.5)).opacity(0.75).lineLimit(1)
                     // one line: without room for both, the context fill wins (it is the one that can need action)
                     Group {
                         if let top = store.sessions.map(\.contextPercent).max(), top >= 1 {
-                            let ctx = Text(tr("· max kontext \(Int(top)) %", "· max context \(Int(top))%")).font(.system(size: 10.5)).lineLimit(1)
+                            let ctx = Text(L("· max context %d%%", Int(top))).font(.system(size: 10.5)).lineLimit(1)
                                 .foregroundStyle(top >= ContextWarn.second ? Color.red : top >= ContextWarn.first ? Color.orange : Color.primary.opacity(0.75))
                             ViewThatFits(in: .horizontal) {
                                 HStack(spacing: 4) { counts; ctx }
                                 HStack(spacing: 4) {
-                                    Text(tr("\(store.sessions.count) · \(busy) aktivní", "\(store.sessions.count) · \(busy) active"))
+                                    Text(L("%d · %d active", store.sessions.count, busy))
                                         .font(.system(size: 10.5)).opacity(0.75).lineLimit(1)
                                     ctx
                                 }
@@ -3297,13 +3268,13 @@ enum PanelSection: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .weekChart: return tr("Průběh týdne", "Week progress")
-        case .modelLimits: return tr("Limity po modelech", "Limits per model")
-        case .today: return tr("Claude Code dnes", "Claude Code today")
-        case .breakdown: return tr("Projekty a modely", "Projects and models")
-        case .tips: return tr("Doporučení", "Tips")
-        case .sessions: return "Sessions"
-        case .memory: return tr("Paměť Macu", "Mac memory")
+        case .weekChart: return L("Week progress")
+        case .modelLimits: return L("Limits per model")
+        case .today: return L("Claude Code today")
+        case .breakdown: return L("Projects and models")
+        case .tips: return L("Tips")
+        case .sessions: return L("Sessions")
+        case .memory: return L("Mac memory")
         }
     }
     var icon: String {
@@ -3336,18 +3307,18 @@ struct TodaySection: View {
     let local: LocalStats
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionTitle(text: tr("CLAUDE CODE · DNES", "CLAUDE CODE · TODAY"))
+            SectionTitle(text: L("CLAUDE CODE · TODAY"))
             HStack {
-                Stat(value: compact(local.todayTokens), label: tr("tokenů", "tokens"))
-                Stat(value: compact(local.todayOutput), label: "output")
-                Stat(value: "\(local.todayMessages)", label: tr("odpovědí", "replies"))
-                Stat(value: "\(local.todaySessions)", label: "sessions")
+                Stat(value: compact(local.todayTokens), label: L("tokens"))
+                Stat(value: compact(local.todayOutput), label: L("output"))
+                Stat(value: "\(local.todayMessages)", label: L("replies"))
+                Stat(value: "\(local.todaySessions)", label: L("sessions"))
             }
             HStack(alignment: .bottom, spacing: 12) {
                 Sparkline(values: local.daily)
                 VStack(alignment: .trailing, spacing: 1) {
                     Text(compact(local.weekTokens)).font(.system(size: 13, weight: .semibold, design: .rounded))
-                    Text(tr("7 dní", "7 days")).font(.system(size: 10)).opacity(0.6)
+                    Text(L("7 days")).font(.system(size: 10)).opacity(0.6)
                 }
             }
         }
@@ -3368,18 +3339,18 @@ struct BreakdownSection: View {
         let total = max(all.reduce(0) { $0 + $1.tokens }, 1)
         let shown = all.count > Self.rows ? Array(all.prefix(Self.rows - 1)) : all
         let rest = all.dropFirst(shown.count)
-        let rows = shown + (rest.isEmpty ? [] : [Share(id: tr("ostatní (\(rest.count))", "other (\(rest.count))"), tokens: rest.reduce(0) { $0 + $1.tokens })])
+        let rows = shown + (rest.isEmpty ? [] : [Share(id: L("other (%d)", rest.count), tokens: rest.reduce(0) { $0 + $1.tokens })])
         VStack(alignment: .leading, spacing: 9) {
             HStack {
-                SectionTitle(text: tr("SPOTŘEBA · 7 DNÍ", "USAGE · 7 DAYS"))
+                SectionTitle(text: L("USAGE · 7 DAYS"))
                 Spacer()
                 Picker("", selection: $store.breakdownByModel) {
-                    Text(tr("Projekty", "Projects")).tag(false)
-                    Text(tr("Modely", "Models")).tag(true)
+                    Text(L("Projects")).tag(false)
+                    Text(L("Models")).tag(true)
                 }.pickerStyle(.segmented).labelsHidden().controlSize(.mini).fixedSize()
             }
             if rows.isEmpty {
-                Text(tr("Za posledních 7 dní žádné záznamy z Claude Code.", "No Claude Code activity in the last 7 days."))
+                Text(L("No Claude Code activity in the last 7 days."))
                     .font(.system(size: 11)).opacity(0.6)
             }
             ForEach(Array(rows.enumerated()), id: \.offset) { i, r in
@@ -3468,7 +3439,7 @@ struct MiniSwitch: View {
         .buttonStyle(.plain)
         .opacity(enabled ? 1 : 0.4)
         .accessibilityLabel(label)
-        .accessibilityValue(isOn ? tr("zapnuto", "on") : tr("vypnuto", "off"))
+        .accessibilityValue(isOn ? L("on") : L("off"))
     }
 }
 
@@ -3539,11 +3510,11 @@ struct SectionOrderList: View {
                 }
                 .onDrop(of: [.text], delegate: SectionDropDelegate(target: sec, store: store))
                 .contextMenu {
-                    Button(tr("Posunout nahoru", "Move up")) { withAnimation(.snappy) { store.move(sec, to: i - 1) } }.disabled(i == 0)
-                    Button(tr("Posunout dolů", "Move down")) { withAnimation(.snappy) { store.move(sec, to: i + 1) } }.disabled(i == store.sectionOrder.count - 1)
+                    Button(L("Move up")) { withAnimation(.snappy) { store.move(sec, to: i - 1) } }.disabled(i == 0)
+                    Button(L("Move down")) { withAnimation(.snappy) { store.move(sec, to: i + 1) } }.disabled(i == store.sectionOrder.count - 1)
                     Divider()
-                    Button(tr("Na začátek", "Move to top")) { withAnimation(.snappy) { store.move(sec, to: 0) } }.disabled(i == 0)
-                    Button(tr("Na konec", "Move to bottom")) { withAnimation(.snappy) { store.move(sec, to: store.sectionOrder.count) } }.disabled(i == store.sectionOrder.count - 1)
+                    Button(L("Move to top")) { withAnimation(.snappy) { store.move(sec, to: 0) } }.disabled(i == 0)
+                    Button(L("Move to bottom")) { withAnimation(.snappy) { store.move(sec, to: store.sectionOrder.count) } }.disabled(i == store.sectionOrder.count - 1)
                 }
             }
         }
@@ -3560,7 +3531,7 @@ struct NotificationSettings: View {
     func kind(_ k: AlertKind) -> Binding<Bool> { store.notifSetting({ n.isOn(k) }, { n.set(k, $0) }) }
     func percentMenu(_ key: String, _ fallback: Int, _ options: [Int], off: Bool = false) -> some View {
         Picker("", selection: store.intDefault(key, fallback)) {
-            if off { Text(tr("nic", "none")).tag(0) }
+            if off { Text(L("none")).tag(0) }
             ForEach(options, id: \.self) { Text("\($0) %").tag($0) }
         }.pickerStyle(.menu).labelsHidden().controlSize(.mini).fixedSize()
     }
@@ -3578,16 +3549,16 @@ struct NotificationSettings: View {
     var body: some View {
         let on = store.notificationsOn
         SettingsCard {
-            SettingsRow(symbol: "bell.badge.fill", tint: .red, title: tr("Notifikace", "Notifications"),
-                        note: on ? nil : tr("Vypnuté, nic nepřijde", "Off, nothing is sent")) {
-                MiniSwitch(on: $store.notificationsOn, label: tr("Notifikace", "Notifications"))
+            SettingsRow(symbol: "bell.badge.fill", tint: .red, title: L("Notifications"),
+                        note: on ? nil : L("Off, nothing is sent")) {
+                MiniSwitch(on: $store.notificationsOn, label: L("Notifications"))
             }
             if store.notifPermission == .denied {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                    Text(tr("macOS notifikace widgetu blokuje.", "macOS blocks the widget's notifications."))
+                    Text(L("macOS blocks the widget's notifications."))
                     Spacer()
-                    Button(tr("Povolit", "Allow")) {
+                    Button(L("Allow")) {
                         let id = Bundle.main.bundleIdentifier ?? ""
                         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(id)")!)
                     }.buttonStyle(.plain).fontWeight(.semibold)
@@ -3595,37 +3566,37 @@ struct NotificationSettings: View {
             }
             Group {
                 RowDivider()
-                SettingsRow(symbol: "gauge.with.dots.needle.67percent", tint: .orange, title: tr("Blížící se limit", "Approaching a limit"),
-                            note: tr("Session a týden, jednou za okno", "Session and week, once per window")) {
-                    MiniSwitch(on: kind(.limit), label: tr("Blížící se limit", "Approaching a limit"))
+                SettingsRow(symbol: "gauge.with.dots.needle.67percent", tint: .orange, title: L("Approaching a limit"),
+                            note: L("Session and week, once per window")) {
+                    MiniSwitch(on: kind(.limit), label: L("Approaching a limit"))
                 }
                 if n.isOn(.limit) {
                     detail {
-                        Text(tr("Při", "At")).opacity(0.6)
+                        Text(L("At")).opacity(0.6)
                         percentMenu("limitWarn1", 80, [50, 60, 70, 75, 80, 85, 90])
-                        Text(tr("a znovu při", "and again at")).opacity(0.6)
+                        Text(L("and again at")).opacity(0.6)
                         percentMenu("limitWarn2", 95, [90, 95, 98], off: true)
                         Spacer()
                     }
                 }
                 RowDivider()
-                SettingsRow(symbol: "arrow.uturn.backward", tint: .green, title: tr("Limit je zpět", "A limit is back"),
-                            note: tr("Vyčerpaný limit se resetoval", "A used-up limit has reset")) {
-                    MiniSwitch(on: kind(.limitBack), label: tr("Limit je zpět", "A limit is back"))
+                SettingsRow(symbol: "arrow.uturn.backward", tint: .green, title: L("A limit is back"),
+                            note: L("A used-up limit has reset")) {
+                    MiniSwitch(on: kind(.limitBack), label: L("A limit is back"))
                 }
                 RowDivider()
-                SettingsRow(symbol: "calendar.badge.exclamationmark", tint: .yellow, title: tr("Týden dojde dřív", "The week runs out early"),
-                            note: tr("Tímto tempem do 2 dnů", "Within 2 days at this pace")) {
-                    MiniSwitch(on: kind(.weeklyPace), label: tr("Týden dojde dřív", "The week runs out early"))
+                SettingsRow(symbol: "calendar.badge.exclamationmark", tint: .yellow, title: L("The week runs out early"),
+                            note: L("Within 2 days at this pace")) {
+                    MiniSwitch(on: kind(.weeklyPace), label: L("The week runs out early"))
                 }
                 RowDivider()
-                SettingsRow(symbol: "checkmark.circle.fill", tint: .blue, title: tr("Session dokončila práci", "A session finished"),
-                            note: tr("Čeká na tebe po delší práci", "Waits for you after a longer run")) {
-                    MiniSwitch(on: kind(.finished), label: tr("Session dokončila práci", "A session finished"))
+                SettingsRow(symbol: "checkmark.circle.fill", tint: .blue, title: L("A session finished"),
+                            note: L("Waits for you after a longer run")) {
+                    MiniSwitch(on: kind(.finished), label: L("A session finished"))
                 }
                 if n.isOn(.finished) {
                     detail {
-                        Text(tr("Jen když pracovala aspoň", "Only after working at least")).opacity(0.6)
+                        Text(L("Only after working at least")).opacity(0.6)
                         Picker("", selection: store.intDefault("finishedAfterMin", 2)) {
                             ForEach([1, 2, 5, 10, 30], id: \.self) { Text("\($0) min").tag($0) }
                         }.pickerStyle(.menu).labelsHidden().controlSize(.mini).fixedSize()
@@ -3633,13 +3604,13 @@ struct NotificationSettings: View {
                     }
                 }
                 RowDivider()
-                SettingsRow(symbol: "text.line.last.and.arrowtriangle.forward", tint: .teal, title: tr("Plný kontext", "Context filling up"),
-                            note: tr("Znovu po /compact; i tip a barva lišty", "Again after /compact; also the tip and the bar colour")) {
-                    MiniSwitch(on: kind(.context), label: tr("Plný kontext", "Context filling up"))
+                SettingsRow(symbol: "text.line.last.and.arrowtriangle.forward", tint: .teal, title: L("Context filling up"),
+                            note: L("Again after /compact; also the tip and the bar colour")) {
+                    MiniSwitch(on: kind(.context), label: L("Context filling up"))
                 }
                 // shown even with the notification off: the same two values drive the tip and the bar colours
                 detail {
-                    Text(tr("Při", "At")).opacity(0.6)
+                    Text(L("At")).opacity(0.6)
                     Picker("", selection: store.notifSetting({ Int(ContextWarn.first) }, { v in
                         UserDefaults.standard.set(v, forKey: "ctxWarn1")
                         if Int(ContextWarn.second) <= v || (UserDefaults.standard.object(forKey: "ctxWarn2") as? Int ?? 85) <= v {
@@ -3648,36 +3619,36 @@ struct NotificationSettings: View {
                     })) {
                         ForEach([40, 50, 60, 70, 75, 80], id: \.self) { Text("\($0) %").tag($0) }
                     }.pickerStyle(.menu).labelsHidden().controlSize(.mini).fixedSize()
-                    Text(tr("a znovu při", "and again at")).opacity(0.6)
+                    Text(L("and again at")).opacity(0.6)
                     Picker("", selection: store.intDefault("ctxWarn2", 85)) {
                         ForEach([60, 70, 80, 85, 90, 95].filter { Double($0) > ContextWarn.first }, id: \.self) { Text("\($0) %").tag($0) }
                     }.pickerStyle(.menu).labelsHidden().controlSize(.mini).fixedSize()
                     Spacer()
                 }
                 RowDivider()
-                SettingsRow(symbol: "doc.badge.arrow.up", tint: .green, title: tr("Handoff připraven", "Handoff ready"),
-                            note: tr("Session zapsala handoff, s pokynem k navázání", "A session wrote a handoff; with the prompt to continue")) {
-                    MiniSwitch(on: kind(.handoff), label: tr("Handoff připraven", "Handoff ready"))
+                SettingsRow(symbol: "doc.badge.arrow.up", tint: .green, title: L("Handoff ready"),
+                            note: L("A session wrote a handoff; with the prompt to continue")) {
+                    MiniSwitch(on: kind(.handoff), label: L("Handoff ready"))
                 }
                 RowDivider()
-                SettingsRow(symbol: "memorychip.fill", tint: .purple, title: tr("Kritická paměť", "Critical memory"),
-                            note: tr("Nejvýš jednou za hodinu", "At most once an hour")) {
-                    MiniSwitch(on: kind(.memory), label: tr("Kritická paměť", "Critical memory"))
+                SettingsRow(symbol: "memorychip.fill", tint: .purple, title: L("Critical memory"),
+                            note: L("At most once an hour")) {
+                    MiniSwitch(on: kind(.memory), label: L("Critical memory"))
                 }
                 RowDivider()
-                SettingsRow(symbol: "moon.fill", tint: .indigo, title: tr("Tichý režim", "Quiet hours"),
-                            note: tr("Co ráno pořád platí, přijde potom", "What still applies comes afterwards")) {
+                SettingsRow(symbol: "moon.fill", tint: .indigo, title: L("Quiet hours"),
+                            note: L("What still applies comes afterwards")) {
                     MiniSwitch(on: store.notifSetting({ n.quietHours }, { UserDefaults.standard.set($0, forKey: "quietHours") }),
-                               label: tr("Tichý režim", "Quiet hours"))
+                               label: L("Quiet hours"))
                 }
                 if n.quietHours {
                     detail {
-                        Text(tr("Od", "From")).opacity(0.6)
+                        Text(L("From")).opacity(0.6)
                         hourMenu("quietFrom", 22)
-                        Text(tr("do", "to")).opacity(0.6)
+                        Text(L("to")).opacity(0.6)
                         hourMenu("quietTo", 8)
                         Spacer()
-                        if n.isQuiet() { Text(tr("teď ticho", "quiet now")).foregroundStyle(.indigo) }
+                        if n.isQuiet() { Text(L("quiet now")).foregroundStyle(.indigo) }
                     }
                 }
             }
@@ -3685,7 +3656,7 @@ struct NotificationSettings: View {
             RowDivider()
             HStack {
                 Button { n.sendTest() } label: {
-                    Label(tr("Poslat zkušební notifikaci", "Send a test notification"), systemImage: "paperplane.fill")
+                    Label(L("Send a test notification"), systemImage: "paperplane.fill")
                         .font(.system(size: 11, weight: .medium))
                 }.buttonStyle(.plain).foregroundStyle(usageColor(0))
                 Spacer()
@@ -3704,16 +3675,16 @@ enum DeskPart: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .limits: return tr("Limity plánu", "Plan limits")
-        case .sessions: return "Claude Code sessions"
-        case .memory: return tr("Paměť Macu", "Mac memory")
+        case .limits: return L("Plan limits")
+        case .sessions: return L("Claude Code sessions")
+        case .memory: return L("Mac memory")
         }
     }
     var note: String {
         switch self {
-        case .limits: return tr("Session a týden s předpovědí", "Session and week with the forecast")
-        case .sessions: return tr("Stav a zaplnění kontextu", "Status and context fill")
-        case .memory: return tr("Využití, swap a největší aplikace", "Usage, swap and the top apps")
+        case .limits: return L("Session and week with the forecast")
+        case .sessions: return L("Status and context fill")
+        case .memory: return L("Usage, swap and the top apps")
         }
     }
     var symbol: String {
@@ -3737,18 +3708,17 @@ struct DesktopCardSettings: View {
     @ObservedObject var store: UsageStore
     var body: some View {
         SettingsCard {
-            SettingsRow(symbol: "macwindow", tint: .purple, title: tr("Karta na ploše", "Desktop card"),
-                        note: store.desktopCard && store.deskParts.isEmpty ? tr("Zapni aspoň jednu část", "Turn on at least one part")
-                                                                         : tr("Limity, sessions a paměť na ploše", "Limits, sessions and memory at a glance")) {
-                MiniSwitch(on: $store.desktopCard, label: tr("Karta na ploše", "Desktop card"))
+            SettingsRow(symbol: "macwindow", tint: .purple, title: L("Desktop card"),
+                        note: store.desktopCard && store.deskParts.isEmpty ? L("Turn on at least one part")
+                                                                         : L("Limits, sessions and memory at a glance")) {
+                MiniSwitch(on: $store.desktopCard, label: L("Desktop card"))
             }
             RowDivider()
             VStack(alignment: .leading, spacing: 0) {
-                SettingsRow(symbol: "arrow.up.left.and.arrow.down.right", tint: .indigo, title: tr("Velikost", "Size"),
+                SettingsRow(symbol: "arrow.up.left.and.arrow.down.right", tint: .indigo, title: L("Size"),
                             note: DeskSize.matching(store.deskSize) == nil
-                                ? tr("Vlastní (\(Int(store.deskSize.width)) × \(Int(store.deskSize.height))), tažením za roh karty",
-                                     "Custom (\(Int(store.deskSize.width)) × \(Int(store.deskSize.height))), from dragging the card's corner")
-                                : tr("Nebo táhni za pravý dolní roh karty", "Or drag the card's bottom-right corner")) { EmptyView() }
+                                ? L("Custom (%d × %d), from dragging the card's corner", Int(store.deskSize.width), Int(store.deskSize.height))
+                                : L("Or drag the card's bottom-right corner")) { EmptyView() }
                 Picker("", selection: store.deskPreset) {
                     ForEach(DeskSize.allCases) { Text($0.title).tag(Optional($0)) }
                 }
@@ -3784,71 +3754,71 @@ struct SettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if popover {
-                groupTitle("MENU BAR")
+                groupTitle(L("MENU BAR"))
                 SettingsCard {
                     MenuBarPreview(store: store)
                         .clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12, style: .continuous))
                     VStack(alignment: .leading, spacing: 6) {
                         Picker("", selection: $store.menuBarShows) {
-                            Text("Session").tag("session")
-                            Text(tr("Týden", "Week")).tag("weekly")
-                            Text(tr("Obojí", "Both")).tag("both")
-                            Text(tr("Ikona", "Icon")).tag("icon")
+                            Text(L("Session")).tag("session")
+                            Text(L("Week")).tag("weekly")
+                            Text(L("Both")).tag("both")
+                            Text(L("Icon")).tag("icon")
                         }.pickerStyle(.segmented).labelsHidden().controlSize(.small).frame(maxWidth: .infinity)
                         Text(menuBarHint).font(.system(size: 10)).opacity(0.65).fixedSize(horizontal: false, vertical: true)
                     }.padding(.horizontal, 10).padding(.vertical, 8)
                     RowDivider()
-                    SettingsRow(symbol: "bolt.fill", tint: .green, title: tr("Pracující sessions", "Working sessions"),
-                                note: tr("Počet za ikonou: ●2", "Count after the icon: ●2")) {
-                        MiniSwitch(on: $store.menuBarBusy, label: tr("Pracující sessions", "Working sessions"))
+                    SettingsRow(symbol: "bolt.fill", tint: .green, title: L("Working sessions"),
+                                note: L("Count after the icon: ●2")) {
+                        MiniSwitch(on: $store.menuBarBusy, label: L("Working sessions"))
                     }
                 }
                 Spacer().frame(height: 8)
             }
 
-            groupTitle(tr("PANEL", "PANEL"), tr("přetáhni ☰ pro pořadí", "drag ☰ to reorder"))
+            groupTitle(L("PANEL"), L("drag ☰ to reorder"))
             SectionOrderList(store: store)
-            Text(tr("Kroužky limitů jsou vždy nahoře.", "The limit rings always stay on top."))
+            Text(L("The limit rings always stay on top."))
                 .font(.system(size: 10)).opacity(0.6).padding(.horizontal, 4)
             Spacer().frame(height: 8)
 
-            groupTitle(tr("NOTIFIKACE", "NOTIFICATIONS"))
+            groupTitle(L("NOTIFICATIONS"))
             NotificationSettings(store: store)
             Spacer().frame(height: 8)
 
-            groupTitle(tr("KARTA NA PLOŠE", "DESKTOP CARD"), tr("přetáhni ji kam chceš", "drag it anywhere"))
+            groupTitle(L("DESKTOP CARD"), L("drag it anywhere"))
             DesktopCardSettings(store: store)
             Spacer().frame(height: 8)
 
-            groupTitle(tr("OBECNÉ", "GENERAL"))
+            groupTitle(L("GENERAL"))
             SettingsCard {
                 if popover {
-                    SettingsRow(symbol: "command", tint: Color(white: 0.45), title: tr("Zkratka ⌃⌥U", "Shortcut ⌃⌥U"),
-                                note: store.hotKeyTaken ? tr("Obsazená jinou aplikací", "Taken by another app") : tr("Otevře panel odkudkoli", "Opens the panel from anywhere")) {
-                        MiniSwitch(on: $store.hotKeyOn, label: tr("Zkratka ⌃⌥U", "Shortcut ⌃⌥U")).disabled(store.hotKeyTaken)
+                    SettingsRow(symbol: "command", tint: Color(white: 0.45), title: L("Shortcut ⌃⌥U"),
+                                note: store.hotKeyTaken ? L("Taken by another app") : L("Opens the panel from anywhere")) {
+                        MiniSwitch(on: $store.hotKeyOn, label: L("Shortcut ⌃⌥U")).disabled(store.hotKeyTaken)
                     }
                 }
                 if popover { RowDivider() }
-                SettingsRow(symbol: "apple.terminal.fill", tint: Color(white: 0.3), title: tr("Terminál", "Terminal"),
-                            note: tr("Otevírá složky sessions", "Opens session folders")) {
+                SettingsRow(symbol: "apple.terminal.fill", tint: Color(white: 0.3), title: L("Terminal"),
+                            note: L("Opens session folders")) {
                     Picker("", selection: $store.terminalApp) {
                         ForEach(store.installedTerminals, id: \.id) { Text($0.name).tag($0.id) }
                     }.pickerStyle(.menu).labelsHidden().controlSize(.small).fixedSize()
                 }
                 RowDivider()
-                SettingsRow(symbol: "arrow.down.circle.fill", tint: .blue, title: tr("Kontrolovat aktualizace", "Check for updates"),
-                            note: tr("Jednou denně na GitHubu", "Once a day on GitHub")) {
-                    MiniSwitch(on: $store.checkUpdates, label: tr("Kontrolovat aktualizace", "Check for updates"))
+                SettingsRow(symbol: "arrow.down.circle.fill", tint: .blue, title: L("Check for updates"),
+                            note: L("Once a day on GitHub")) {
+                    MiniSwitch(on: $store.checkUpdates, label: L("Check for updates"))
                 }
                 if popover {
                     RowDivider()
-                    SettingsRow(symbol: "power", tint: .green, title: tr("Spouštět po přihlášení", "Open at login")) {
-                        MiniSwitch(on: Binding(get: { store.launchAtLogin }, set: { store.setLaunchAtLogin($0) }), label: tr("Spouštět po přihlášení", "Open at login"))
+                    SettingsRow(symbol: "power", tint: .green, title: L("Open at login")) {
+                        MiniSwitch(on: Binding(get: { store.launchAtLogin }, set: { store.setLaunchAtLogin($0) }), label: L("Open at login"))
                     }
                     if store.loginNeedsApproval || store.loginError != nil {
                         VStack(alignment: .leading, spacing: 3) {
                             if store.loginNeedsApproval {
-                                Button(tr("Povol v Nastavení → Položky po přihlášení", "Allow it in Settings → Login Items")) {
+                                Button(L("Allow it in Settings → Login Items")) {
                                     SMAppService.openSystemSettingsLoginItems()
                                 }.buttonStyle(.plain).font(.system(size: 10)).foregroundStyle(.orange)
                             }
@@ -3859,7 +3829,7 @@ struct SettingsView: View {
                     }
                 }
                 RowDivider()
-                SettingsRow(symbol: "globe", tint: .teal, title: tr("Jazyk", "Language")) {
+                SettingsRow(symbol: "globe", tint: .teal, title: L("Language")) {
                     Picker("", selection: $store.english) {
                         Text("Čeština").tag(false)
                         Text("English").tag(true)
@@ -3871,12 +3841,12 @@ struct SettingsView: View {
                 Button {
                     withAnimation(.snappy) { store.resetAppearance() }
                 } label: {
-                    Label(tr("Výchozí vzhled", "Default look"), systemImage: "arrow.counterclockwise")
+                    Label(L("Default look"), systemImage: "arrow.counterclockwise")
                         .font(.system(size: 10.5, weight: .medium))
                 }
                 .buttonStyle(.plain).foregroundStyle(usageColor(0))
                 .opacity(store.appearanceIsDefault ? 0 : 1).disabled(store.appearanceIsDefault)
-                .help(tr("Menu bar, pořadí a viditelnost sekcí jako po instalaci", "Menu bar, section order and visibility as after install"))
+                .help(L("Menu bar, section order and visibility as after install"))
                 Spacer()
                 Text("Claude usage widget \(appVersion)").font(.system(size: 10)).opacity(0.6)
             }.padding(.horizontal, 4).padding(.top, 6)
@@ -3885,10 +3855,10 @@ struct SettingsView: View {
 
     var menuBarHint: String {
         switch store.menuBarShows {
-        case "weekly": return tr("Týdenní limit v %.", "The weekly limit in %.")
-        case "both": return tr("Session a týdenní limit v %.", "The session and the weekly limit in %.")
-        case "icon": return tr("Jen ikona. Varování (▲ paměť, ⚠︎ limit) se ukážou i tak.", "Just the icon. Warnings (▲ memory, ⚠︎ limit) still show.")
-        default: return tr("5hodinový session limit v %.", "The 5-hour session limit in %.")
+        case "weekly": return L("The weekly limit in %%.")
+        case "both": return L("The session and the weekly limit in %%.")
+        case "icon": return L("Just the icon. Warnings (▲ memory, ⚠︎ limit) still show.")
+        default: return L("The 5-hour session limit in %%.")
         }
     }
 }
@@ -3971,11 +3941,11 @@ struct WidgetView: View {
                     Button { withAnimation(.snappy) { store.settingsOpen = false } } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "chevron.left").font(.system(size: 12, weight: .bold)).foregroundStyle(usageColor(0))
-                            Text(tr("Nastavení", "Settings")).font(.system(size: 15, weight: .bold))
+                            Text(L("Settings")).font(.system(size: 15, weight: .bold))
                         }.contentShape(Rectangle())
-                    }.buttonStyle(.plain).keyboardShortcut(.cancelAction).help(tr("Zpět na panel", "Back to the panel"))
+                    }.buttonStyle(.plain).keyboardShortcut(.cancelAction).help(L("Back to the panel"))
                     Spacer()
-                    Button(tr("Hotovo", "Done")) { withAnimation(.snappy) { store.settingsOpen = false } }
+                    Button(L("Done")) { withAnimation(.snappy) { store.settingsOpen = false } }
                         .buttonStyle(.plain).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(usageColor(0))
                 }
             } else {
@@ -3990,21 +3960,21 @@ struct WidgetView: View {
                 Spacer()
                 Button { store.refresh() } label: {
                     Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .semibold))
-                }.buttonStyle(.plain).opacity(0.6).help(tr("Obnovit", "Refresh")).accessibilityLabel(tr("Obnovit", "Refresh"))
+                }.buttonStyle(.plain).opacity(0.6).help(L("Refresh")).accessibilityLabel(L("Refresh"))
                 Button { withAnimation(.snappy) { store.settingsOpen = true } } label: {
                     Image(systemName: "gearshape").font(.system(size: 11, weight: .semibold))
-                }.buttonStyle(.plain).opacity(0.6).help(tr("Nastavení", "Settings")).accessibilityLabel(tr("Nastavení", "Settings"))
+                }.buttonStyle(.plain).opacity(0.6).help(L("Settings")).accessibilityLabel(L("Settings"))
                 Button { store.notificationsOn.toggle() } label: {
                     Image(systemName: store.notificationsOn ? "bell.fill" : "bell.slash").font(.system(size: 11, weight: .semibold))
-                }.buttonStyle(.plain).opacity(0.6).help(store.notificationsOn ? tr("Notifikace zapnuté", "Notifications on") : tr("Notifikace vypnuté", "Notifications off"))
-                .accessibilityLabel(tr("Notifikace", "Notifications")).accessibilityValue(store.notificationsOn ? tr("zapnuto", "on") : tr("vypnuto", "off"))
+                }.buttonStyle(.plain).opacity(0.6).help(store.notificationsOn ? L("Notifications on") : L("Notifications off"))
+                .accessibilityLabel(L("Notifications")).accessibilityValue(store.notificationsOn ? L("on") : L("off"))
                 Button { store.english.toggle() } label: {
                     Text(store.english ? "CZ" : "EN").font(.system(size: 10, weight: .bold))
-                }.buttonStyle(.plain).opacity(0.6).help(tr("Switch to English", "Přepnout do češtiny")).accessibilityLabel(tr("Switch to English", "Přepnout do češtiny"))
+                }.buttonStyle(.plain).opacity(0.6).help((Lang.english ? "Přepnout do češtiny" : "Switch to English")).accessibilityLabel((Lang.english ? "Přepnout do češtiny" : "Switch to English"))
                 if popover {
                     Button { NSApp.terminate(nil) } label: {
                         Image(systemName: "power").font(.system(size: 11, weight: .semibold))
-                    }.buttonStyle(.plain).opacity(0.6).help(tr("Ukončit", "Quit")).accessibilityLabel(tr("Ukončit", "Quit"))
+                    }.buttonStyle(.plain).opacity(0.6).help(L("Quit")).accessibilityLabel(L("Quit"))
                 }
             }
             }
@@ -4016,7 +3986,7 @@ struct WidgetView: View {
                 if let e = store.error {
                     NoLimits(store: store, error: e)
                 } else {
-                    Text(tr("Načítám…", "Loading…")).font(.system(size: 12)).opacity(0.7)
+                    Text(L("Loading…")).font(.system(size: 12)).opacity(0.7)
                         .frame(maxWidth: .infinity, minHeight: 120)
                 }
             } else {
@@ -4049,13 +4019,13 @@ struct WidgetView: View {
 
             HStack {
                 if store.local.topModel != "—" {
-                    Text(tr("Dnes hlavně \(store.local.topModel)", "Mostly \(store.local.topModel) today")).font(.system(size: 10)).lineLimit(1)
+                    Text(L("Mostly %@ today", store.local.topModel)).font(.system(size: 10)).lineLimit(1)
                 }
                 Spacer()
                 if let e = store.error, !rings.isEmpty {
                     Label(e, systemImage: "exclamationmark.triangle.fill").font(.system(size: 10))
                 } else if let u = store.updated {
-                    Text(tr("aktualizováno ", "updated ") + u.formatted(date: .omitted, time: .shortened)).font(.system(size: 10))
+                    Text(L("updated %@", u.formatted(date: .omitted, time: .shortened))).font(.system(size: 10))
                 }
             }.opacity(0.6)
             }
@@ -4065,25 +4035,25 @@ struct WidgetView: View {
         .frame(width: 320)
         .modifier(CardBackground(popover: popover))
         .contextMenu {
-            Button(tr("Obnovit", "Refresh")) { store.refresh() }
-            Button(tr("Nastavení…", "Settings…")) { store.settingsOpen = true }
-            Button(tr("Switch to English", "Přepnout do češtiny")) { store.english.toggle() }
+            Button(L("Refresh")) { store.refresh() }
+            Button(L("Settings…")) { store.settingsOpen = true }
+            Button((Lang.english ? "Přepnout do češtiny" : "Switch to English")) { store.english.toggle() }
             if popover {
-                Button(store.hotKeyTaken ? tr("Zkratka ⌃⌥U je obsazená jinou aplikací", "Shortcut ⌃⌥U is taken by another app")
-                       : store.hotKeyOn ? tr("Vypnout zkratku ⌃⌥U", "Turn off shortcut ⌃⌥U")
-                       : tr("Zapnout zkratku ⌃⌥U", "Turn on shortcut ⌃⌥U")) {
+                Button(store.hotKeyTaken ? L("Shortcut ⌃⌥U is taken by another app")
+                       : store.hotKeyOn ? L("Turn off shortcut ⌃⌥U")
+                       : L("Turn on shortcut ⌃⌥U")) {
                     store.hotKeyOn.toggle()
                 }.disabled(store.hotKeyTaken)
-                Button(store.launchAtLogin ? tr("Nespouštět po přihlášení", "Don't open at login")
-                                           : tr("Spouštět po přihlášení", "Open at login")) {
+                Button(store.launchAtLogin ? L("Don't open at login")
+                                           : L("Open at login")) {
                     store.setLaunchAtLogin(!store.launchAtLogin)
                 }
             }
-            Button(store.checkUpdates ? tr("Nekontrolovat aktualizace", "Don't check for updates")
-                                      : tr("Kontrolovat aktualizace", "Check for updates")) { store.checkUpdates.toggle() }
+            Button(store.checkUpdates ? L("Don't check for updates")
+                                      : L("Check for updates")) { store.checkUpdates.toggle() }
             Divider()
             Text("Claude usage widget \(appVersion)")
-            Button(tr("Ukončit widget", "Quit widget")) { NSApp.terminate(nil) }
+            Button(L("Quit widget")) { NSApp.terminate(nil) }
         }
     }
 }
@@ -4366,7 +4336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         button.imagePosition = title.length == 0 ? .imageOnly : .imageLeading
         if !button.attributedTitle.isEqual(to: title) { button.attributedTitle = title }
         if store.error != nil { button.toolTip = store.error } else {
-            button.toolTip = [session.map { tr("Session \(Int($0.percent)) %", "Session \(Int($0.percent))%") }, weekly.map { tr("Týden \(Int($0.percent)) %", "Week \(Int($0.percent))%") }]
+            button.toolTip = [session.map { L("Session %d%%", Int($0.percent)) }, weekly.map { L("Week %d%%", Int($0.percent)) }]
                 .compactMap { $0 }.joined(separator: " · ").nonEmpty ?? "Claude usage"
         }
     }

@@ -10,6 +10,10 @@ MIN_MACOS=15.0
 swiftc -O -parse-as-library -target "$(uname -m)-apple-macos$MIN_MACOS" ClaudeUsageWidget.swift -o ClaudeUsageWidget
 mkdir -p $APP/Contents/MacOS
 cp ClaudeUsageWidget $APP/Contents/MacOS/ClaudeUsage
+# translations (Localizations/README.md): every <code>.json is a language on offer
+rm -rf $APP/Contents/Resources/Localizations
+mkdir -p $APP/Contents/Resources/Localizations
+cp Localizations/*.json $APP/Contents/Resources/Localizations/
 cat > $APP/Contents/Info.plist <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
