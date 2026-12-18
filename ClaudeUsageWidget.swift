@@ -2354,7 +2354,7 @@ struct DesktopCard: View {
         .padding(16)
         .frame(width: size.width, height: size.height)
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .modifier(GlassCard(cornerRadius: 24))
         .overlay(alignment: .bottomTrailing) {
             ZStack {
                 // three short diagonal strokes, like a window's resize corner
@@ -3490,9 +3490,26 @@ struct CardBackground: ViewModifier {
     let popover: Bool
     func body(content: Content) -> some View {
         if popover {
-            content   // the menu-bar popover already brings its own Liquid Glass
+            content   // the menu-bar popover brings its own background (Liquid Glass on macOS 26)
         } else {
-            content.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 30, style: .continuous)).padding(12)
+            content.modifier(GlassCard(cornerRadius: 30)).padding(12)
+        }
+    }
+}
+
+/// The card's background with white text on top: Liquid Glass on macOS 26; before it (macOS 15) a
+/// dark translucent material with a thin light edge, which keeps the white text readable on any
+/// wallpaper.
+struct GlassCard: ViewModifier {
+    let cornerRadius: CGFloat
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if #available(macOS 26, *) {
+            content.glassEffect(.regular, in: shape)
+        } else {
+            content
+                .background(shape.fill(.regularMaterial).environment(\.colorScheme, .dark))
+                .overlay(shape.strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5))
         }
     }
 }
