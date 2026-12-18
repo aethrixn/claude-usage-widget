@@ -733,6 +733,14 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         deliver(title: title, body: body, session: session, copy: copy, copyTitle: copyTitle)
     }
 
+    /// Counts a once-only alert as sent without showing it.
+    func markSent(_ key: String) {
+        var fired = defaults.stringArray(forKey: "firedAlerts") ?? []
+        guard !fired.contains(key) else { return }
+        fired.append(key)
+        defaults.set(Array(fired.suffix(300)), forKey: "firedAlerts")
+    }
+
     /// Lets once-only alerts fire again, e.g. a session's context warnings after /compact shrank it.
     func forget(_ keys: [String]) {
         var fired = defaults.stringArray(forKey: "firedAlerts") ?? []
@@ -1077,7 +1085,9 @@ final class UsageStore: ObservableObject {
             if s.context.limit > 0, s.contextLevel == 0 {
                 Notifier.shared.forget([1, 2].map { "ctx-\(s.id)-\($0)" })
             }
-            for level in [1, 2] where s.contextLevel >= level {
+            // first seen above both (launch, a big jump): one notification, the lower one counts as sent
+            if s.contextLevel == 2 { Notifier.shared.markSent("ctx-\(s.id)-1") }
+            for level in [1, 2] where s.contextLevel == level {
                 Notifier.shared.send(.context, key: "ctx-\(s.id)-\(level)",
                                      title: tr("Kontext \(s.name): \(Int(s.contextPercent)) %", "Context \(s.name): \(Int(s.contextPercent))%"),
                                      body: contextAdvice(s), session: s.id, copy: s.handoffCommand ?? "/compact")
