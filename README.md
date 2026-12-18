@@ -41,6 +41,7 @@ The menu bar icon shows the current 5-hour session limit in % and the number of 
 - ⌨️ **Shortcut** ⌃⌥U opens and closes the panel from anywhere.
 - ⚙️ **Settings** (the gear in the panel header): what the menu bar shows (session %, weekly %, both or just the icon; working sessions on or off, with a live preview), and the panel's sections in your order: drag to rearrange, switch off what you don't need.
 - 🚀 **Open at login** with one switch in the settings.
+- ⌨️ **Claude Code status line**: `--statusline` puts the model, the context fill and the session and weekly limits under Claude Code's prompt, in the widget's colours, without an extra API call ([setup](#claude-code-status-line)).
 - 🪟 **Desktop card**: a compact glass card on the desktop with the plan limits (session and weekly rings with the forecast), your Claude Code sessions (working or waiting, context fill; a session past the first context warning stands out) and Mac memory. Make it as big as you like: what fits is shown, the rest of the sessions as "+N more". Each part can be switched off.
 
 ## Quick start
@@ -118,6 +119,29 @@ Quit with the power button in the panel (desktop mode: right-click → *Quit wid
 - **Right-click the panel**: refresh, settings, switch language, turn the ⌃⌥U shortcut off or on, open at login, update check on or off, the version, quit.
 - Plan limits refresh every 5 minutes and right after the Mac wakes, sessions and memory every 10 seconds.
 
+## Claude Code status line
+
+The same numbers can sit under Claude Code's prompt. Add this to `~/.claude/settings.json` (keep the rest of the file; if you already have a `statusLine`, this replaces it):
+
+```json
+"statusLine": {
+  "type": "command",
+  "command": "~/Applications/ClaudeUsage.app/Contents/MacOS/ClaudeUsage --statusline"
+}
+```
+
+Claude Code then shows a line like this after each message:
+
+```
+Opus 5.5 · ctx 42% · 5h 27% · week 38%
+Opus 5.5 · ctx 74% → /session-handoff · 5h 81% ↘ runs out 17:05 · week 75% ↘ runs out Sun 23:00
+```
+
+- **Model** and **context fill** come from what Claude Code passes to the command (or the session's transcript when it passes no context size). Blue below the first context warning, amber from it, red from the second (70 % and 85 % by default, the same settings as the panel). Past the first warning it names your handoff skill when one is installed; past the second, without one, `/compact`.
+- **5h** and **week** are the plan limits in the panel's colours (amber from 70 %, red from 90 %), with *runs out …* when the current pace uses a limit up before its reset. A per-model weekly limit joins at 70 %.
+- **It reads the widget's cache and never calls the API.** The running widget writes `~/Library/Application Support/ClaudeUsage/limits.json` after each fetch (every 5 minutes); the status line only reads that file and takes about 15 ms. So **the widget must be running**: without it the line says `limits ? (start ClaudeUsage)`, and limits older than 15 minutes show dim with their age (`· 31 min old`). A limit whose window has reset since then shows `?`.
+- `--no-color` (or the `NO_COLOR` environment variable) prints it without colours. The language follows the widget's CZ / EN setting.
+
 ## More details
 
 <details>
@@ -126,7 +150,8 @@ Quit with the power button in the panel (desktop mode: right-click → *Quit wid
 <br>
 
 - `--desktop`: the whole panel as a floating glass card on the desktop instead of the menu bar icon. Drag to move; the position is remembered.
-- `--dump`: print what the widget sees to the terminal, for debugging: sessions, Claude Code usage, memory, *Open at login*, the shortcut, and each plan limit with its forecast (or the error).
+- `--dump`: print what the widget sees to the terminal, for debugging: sessions, Claude Code usage, memory, *Open at login*, the shortcut, each plan limit with its forecast (or the error), and the age of the limits cache `--statusline` reads.
+- `--statusline`: one line for Claude Code's status line, from the JSON Claude Code pipes in and the limits the running widget cached; `--no-color` for plain text ([details](#claude-code-status-line)).
 - `--version`: print the version.
 - `--open-at-login on|off|status`: the panel's *Open at login* switch, for scripts. Exits 2 when macOS wants approval in Login Items.
 - `--demo`: the panel and the desktop card with made-up data, for screenshots. Nothing is read from your Mac or sent anywhere, and refresh does nothing. Add `--en` for English this run only (the saved language stays).
@@ -149,6 +174,7 @@ Everything stays on your Mac. The widget makes two kinds of network request: the
   - The login itself lasts about a month (`loginExpiresAt` in `claude auth status`). After that the panel says so: run `claude` in Terminal and `/login`. The Claude desktop app passes its own token to its sessions and never updates the Keychain item, so using only the desktop app doesn't keep this login alive.
   - On a rate limit (HTTP 429) the widget waits for the time the API asks for (5 minutes if it doesn't say), refresh clicks included, and the panel says when it tries again.
 - **Limit history** (for the weekly forecast and chart): `~/Library/Application Support/ClaudeUsage/limit-history.json`, a sample when a value changes or every 30 minutes, 8 days kept.
+- **Limits cache** (for `--statusline`): `~/Library/Application Support/ClaudeUsage/limits.json`, the last fetched limits (percents, reset times, forecasts and the plan name; no token), rewritten after each fetch.
 - **Usage stats**: local Claude Code logs in `~/.claude/projects/**/*.jsonl`. Each refresh reads only the lines added since the last one. A project is the folder Claude Code was started in (its `cwd` in the log); `<repo>/.claude/worktrees/*` counts as `<repo>`, and when two projects share a folder name the parent folder is added. What has been read is kept in `~/Library/Application Support/ClaudeUsage/log-scan-cache.plist` (the same session ids, models, token counts and project folders as the logs, 7 days), so a launch takes a fraction of a second instead of reading the whole week again; delete the file to start over.
 - **Handoffs**: `<session folder>/.claude/handoffs/*.md` of the open sessions (last 7 days). The session transcripts in `~/.claude/projects/` are searched for the file name: the first session that mentions its path wrote it, and the first other session that names it in a prompt or opens it with a tool picked it up (a listing of the folder doesn't count). Each transcript is searched once, then only what was added. A handoff skill is a skill whose folder name contains `handoff`, in `<session folder>/.claude/skills/` or `~/.claude/skills/`.
 - **Sessions**: `~/.claude/sessions/<pid>.json` (live PIDs only); subagents from `~/.claude/projects/<cwd>/<session>/subagents/*.jsonl` and `.meta.json`.

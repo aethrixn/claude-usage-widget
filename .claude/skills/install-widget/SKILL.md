@@ -54,6 +54,18 @@ Then tell the user, briefly:
 - a glass card on the desktop shows the limits, sessions and memory: drag it anywhere, drag its bottom-right corner to resize it, right-click it for a size preset, to switch parts or to hide it (settings → *Desktop card*);
 - the gear in the panel header opens the settings: what the menu bar shows (session %, weekly %, both or just the icon), the panel's sections (drag into any order, switch off), which notifications to get (with quiet hours and a test button) and the terminal for *Open in Terminal*.
 
+## Claude Code status line (only when the user asks)
+
+The widget can also feed Claude Code's status line (`--statusline`: model, context fill, session and weekly limits). Don't offer it during an install and don't change any settings unasked; set it up only when the user asks for it.
+
+1. Read `~/.claude/settings.json`. If it already has a `statusLine`, show it and ask before replacing it.
+2. Add (or replace) only this key, keeping everything else in the file as it is:
+   ```json
+   "statusLine": { "type": "command", "command": "~/Applications/ClaudeUsage.app/Contents/MacOS/ClaudeUsage --statusline" }
+   ```
+3. Check it: `echo '{"model":{"display_name":"Opus 5.5"},"context_window":{"used_percentage":42}}' | ~/Applications/ClaudeUsage.app/Contents/MacOS/ClaudeUsage --statusline --no-color` prints a line like `Opus 5.5 · ctx 42% · 5h 27% · week 38%`. `limits ? (start ClaudeUsage)` means the widget isn't running or hasn't fetched yet (version 1.8.0 or newer writes the cache the line reads).
+4. Tell the user it shows after their next message, and that it reads the running widget's cache, so the widget has to keep running.
+
 ## Update and uninstall
 
 The panel shows a "New version" note when a newer release is out; `--dump` says the same (`latest release X.Y.Z: update available`). When the user asks to update:
