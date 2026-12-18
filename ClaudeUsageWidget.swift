@@ -3169,7 +3169,7 @@ struct NotificationSettings: View {
                 }
                 RowDivider()
                 SettingsRow(symbol: "text.line.last.and.arrowtriangle.forward", tint: .teal, title: tr("Plný kontext", "Context filling up"),
-                            note: tr("Jednou za session; i tip a barva lišty", "Once per session; also the tip and the bar colour")) {
+                            note: tr("Znovu po /compact; i tip a barva lišty", "Again after /compact; also the tip and the bar colour")) {
                     MiniSwitch(on: kind(.context), label: tr("Plný kontext", "Context filling up"))
                 }
                 // shown even with the notification off: the same two values drive the tip and the bar colours
