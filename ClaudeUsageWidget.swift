@@ -1608,12 +1608,22 @@ final class UsageStore: ObservableObject {
     }
 
     private var refreshing = false   // one refresh at a time: the timer and refresh clicks don't stack up
+    private var lastRefresh = Date.distantPast   // when the last refresh began
+
+    /// Opening the panel: the limits can be up to 5 minutes old, so fetch them again, unless a fetch
+    /// began less than 45 s ago or is still running. After a 429, RemoteUsage.fetch() still waits
+    /// out the API's Retry-After without sending a request.
+    func refreshOnOpen() {
+        guard !demo, Date().timeIntervalSince(lastRefresh) >= 45 else { return }
+        refresh()
+    }
 
     func refresh() {
         if demo { return }
         refreshSessions()
         guard !refreshing else { return }
         refreshing = true
+        lastRefresh = Date()
         Task.detached {
             // the log scan runs beside the limits fetch: on a first launch it reads 7 days of logs
             // (10–20 s), and the limits, which take a second, used to wait for it
@@ -4359,6 +4369,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             popover.close()
         }
         store.refreshSessions()
+        store.refreshOnOpen()
         let rect: NSRect
         if fromKeyboard {
             rect = lastIconRect ?? fallbackIconRect(button)
