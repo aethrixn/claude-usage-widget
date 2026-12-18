@@ -145,7 +145,7 @@ enum Lang {
     private static func state() -> (code: String, table: [String: Entry], english: [String: Entry]) {
         lock.withLock {
             if let cached { return cached }
-            let code = override ?? saved ?? systemChoice
+            let code = override.flatMap { choices.contains($0) ? $0 : nil } ?? saved ?? systemChoice
             let s = (code: code, table: code == "en" ? [:] : load(code), english: load("en"))
             cached = s
             return s
@@ -185,15 +185,16 @@ enum Lang {
         return out
     }
 
-    /// The template for a key in the current language: its translation, else English (`en.json`, else the key).
+    /// The template for a key in the current language: its translation, else English (`en.json`, else the
+    /// key). An empty value (not translated yet) counts as missing.
     static func template(_ key: String, count: Int?) -> String {
         let (code, table, english) = state()
         for (lang, t) in [(code, table), ("en", english)] {
             switch t[key] {
-            case .text(let s)?: return s
+            case .text(let s)? where !s.isEmpty: return s
             case .plural(let forms)?:
-                if let s = forms[plural(count ?? 0, lang)] ?? forms["other"] { return s }
-            case nil: continue
+                if let s = forms[plural(count ?? 0, lang)] ?? forms["other"], !s.isEmpty { return s }
+            default: continue
             }
         }
         return key

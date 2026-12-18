@@ -56,7 +56,7 @@ Fixing a translation is the same: edit the file, run steps 3 and 4.
 
   The forms follow the [Unicode CLDR plural rules](https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html): German, Spanish, Italian, English: `one`, `other`. French and Brazilian Portuguese: `one` (0 and 1), `other`. Czech and Slovak: `one`, `few` (2–4), `other`. Polish, Russian, Ukrainian: `one`, `few`, `many`. Japanese, Korean, Chinese: `other` only. A form may leave out the number (`"one": "eine weitere"`). The check tells you which forms your language needs. A key without plural forms in English can still have them in your file when it has a `%d`.
 - **Same as English is fine.** Words your language takes over (Session, Handoff, swap) can stay English; still write them into the file, so the check knows they are done.
-- **Missing keys show English.** A key missing from your file shows the English text in the app, so a half-done file works, but the check (and CI) fails until every key is there.
+- **Missing texts show English.** A key missing from your file, or left `""`, shows the English text in the app, so a half-done file works, but the check (and CI) fails until every key is there.
 - **Short.** The panel is 320 pt wide and the desktop card smaller. Keep texts about as long as the English ones and check them in `--demo`.
 - **Dates and times** come from macOS in your language, with the user's region.
 
