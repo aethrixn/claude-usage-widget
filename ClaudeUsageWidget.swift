@@ -8,7 +8,7 @@ import os
 import UniformTypeIdentifiers
 
 /// The released version (also written into Info.plist by build.sh) and where releases live.
-let appVersion = "1.5.1"
+let appVersion = "1.5.2"
 let repoSlug = "jandolecekk/claude-usage-widget"
 
 /// Diagnostics: panel open/close, shortcut, limit fetches and main-thread stalls. Never tokens, never session names.

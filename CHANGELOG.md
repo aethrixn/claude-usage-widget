@@ -2,6 +2,12 @@
 
 The version lives in `appVersion` at the top of `ClaudeUsageWidget.swift`; `build.sh` copies it into the app. Releases are tagged `vX.Y.Z` on GitHub, and the widget checks once a day whether a newer one is out.
 
+## 1.5.2 — 2026-12-18
+
+### Changed
+- Small text is larger and easier to read on the glass: session sub-lines, context bar labels, handoff lines, subagent rows, section titles, the memory legend and the footer in the panel, the reset, forecast and status labels on the desktop card, and the notes in the settings go from 9–9.5 pt to 10 pt, and the faintest of it is less faint. Nothing new gets cut off: the subagent name takes the room the numbers leave, the handoff advice keeps its full `/session-handoff` button, and the sessions header still fits "4 otevřené · 2 aktivní" in Czech.
+- The README image shows the top of the panel with the handoff lines next to the desktop card; the settings and desktop card images are re-rendered with the new text.
+
 ## 1.5.1 — 2026-12-18
 
 ### Fixed
