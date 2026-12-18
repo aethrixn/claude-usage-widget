@@ -861,6 +861,39 @@ final class UsageStore: ObservableObject {
         }
     }   // the section being dragged on the settings page
 
+    /// Starts a new session from a handoff. The prompt always goes to the clipboard; for a CLI session,
+    /// Terminal or iTerm also opens in its folder running `claude "<prompt>"` (other terminals open
+    /// in the folder, with the whole command on the clipboard).
+    func startFromHandoff(_ h: Handoff, desktop: Bool) {
+        let prompt = handoffPrompt(h)
+        let q = { (x: String) in "'" + x.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let command = "claude " + q(prompt)
+        let runsCommandFiles = ["com.apple.Terminal", "com.googlecode.iterm2"].contains(terminalApp)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(desktop || runsCommandFiles ? prompt : command, forType: .string)
+        withAnimation(.snappy) { justCopied = prompt }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
+            if self?.justCopied == prompt { withAnimation(.snappy) { self?.justCopied = nil } }
+        }
+        guard !desktop else { return }
+        guard runsCommandFiles, let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: terminalApp) else {
+            openTerminal(at: h.cwd); return
+        }
+        // a .command file runs in a new window of Terminal or iTerm; a login shell, so `claude` is on PATH
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ClaudeUsage", isDirectory: true)
+        let file = dir.appendingPathComponent("handoff-\(Int(Date().timeIntervalSince1970)).command")
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try "#!/bin/zsh -l\ncd \(q(h.cwd)) && exec \(command)\n".write(to: file, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+        } catch {
+            diag.error("handoff command file: \(error.localizedDescription)"); openTerminal(at: h.cwd); return
+        }
+        NSWorkspace.shared.open([file], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+            if let error { diag.error("open handoff session: \(error.localizedDescription)") }
+        }
+    }
+
     @Published var checkUpdates = UserDefaults.standard.object(forKey: "checkUpdates") as? Bool ?? true {
         didSet { UserDefaults.standard.set(checkUpdates, forKey: "checkUpdates"); if checkUpdates { checkForUpdate(force: true) } else { newRelease = nil } }
     }
@@ -1112,6 +1145,12 @@ final class UsageStore: ObservableObject {
             ses("d2", "Fix flaky e2e tests", "storefront", "shell", up: 22, idle: 0, ctx: 168_000, tok: 9_800_000),
             ses("d3", "API rate limiter", "gateway", "idle", up: 95, idle: 4, ctx: 744_000, tok: 21_700_000),
             ses("d4", "Release notes 2.4", "docs", "idle", up: 130, idle: 74, ctx: 92_000, tok: 3_100_000)]
+        handoffs = [
+            Handoff(id: "~/code/docs/.claude/handoffs/release-notes-2-4.md", title: "Release notes 2.4: draft done, next = screenshots",
+                    created: now.addingTimeInterval(-6 * 60), cwd: "~/code/docs", source: "d4", sourceName: "Release notes 2.4"),
+            Handoff(id: "~/code/gateway/.claude/handoffs/rate-limiter.md", title: "Rate limiter: token bucket in, next = Redis store",
+                    created: now.addingTimeInterval(-100 * 60), cwd: "~/code/gateway", source: "d0", sourceName: "Rate limiter design",
+                    next: "d3", nextName: "API rate limiter")]
         openSessions = ["d1"]
         sessionsOpen = true
 
@@ -2117,6 +2156,9 @@ struct SessionRow: View {
     @ObservedObject var store: UsageStore
     var open: Bool { store.openSessions.contains(s.id) }
     var ram: UInt64 { store.mem.perPid[s.pid] ?? 0 }
+    /// The handoff this session picked up, and the newest one it wrote.
+    var continues: Handoff? { store.handoffs.first { $0.next == s.id } }
+    var handedOff: Handoff? { store.handoffs.first { $0.source == s.id } }
 
     var statusText: String {
         switch s.status {
@@ -2169,7 +2211,33 @@ struct SessionRow: View {
             if s.context.limit > 0 {
                 ContextBar(s: s).padding(.leading, 15)
             }
-            if s.contextLevel >= 1 {
+            if let h = continues {
+                HandoffLine(icon: "arrow.turn.down.right",
+                            text: tr("Pokračuje z „\(h.sourceName ?? "?")“", "Continues “\(h.sourceName ?? "?")”"), h: h)
+            }
+            if let h = handedOff {
+                if let next = h.nextName {
+                    HandoffLine(icon: "arrow.right.circle", text: tr("Předáno do „\(next)“", "Handed off to “\(next)”"), h: h)
+                } else {
+                    HStack(spacing: 6) {
+                        HandoffLine(icon: "doc.badge.arrow.up", text: tr("Handoff připraven", "Handoff ready"), h: h, tint: .green)
+                        Spacer(minLength: 4)
+                        Button { store.startFromHandoff(h, desktop: s.isDesktop) } label: {
+                            Label(store.justCopied == handoffPrompt(h) ? tr("Zkopírováno", "Copied")
+                                  : s.isDesktop ? tr("Zkopírovat pokyn", "Copy the prompt") : tr("Nová session", "New session"),
+                                  systemImage: store.justCopied == handoffPrompt(h) ? "checkmark" : s.isDesktop ? "doc.on.doc" : "plus.rectangle.on.rectangle")
+                                .fontWeight(.semibold).padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Color.green.opacity(0.18), in: Capsule())
+                        }
+                        .buttonStyle(.plain).font(.system(size: 9.5)).foregroundStyle(.green)
+                        .help(s.isDesktop ? tr("Zkopíruje pokyn k navázání; vlož ho do nové session v aplikaci Claude",
+                                               "Copies the prompt to continue; paste it into a new session in the Claude app")
+                                          : tr("Otevře \(store.terminalName) s novou session, která na handoff naváže (pokyn je i ve schránce)",
+                                               "Opens \(store.terminalName) with a new session that picks up the handoff (the prompt is on the clipboard too)"))
+                    }
+                }
+            }
+            if s.contextLevel >= 1, handedOff == nil {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Image(systemName: s.handoffCommand != nil ? "arrow.right.doc.on.clipboard" : "rectangle.stack.badge.minus")
                     Text(s.handoffCommand != nil
@@ -2209,6 +2277,24 @@ struct SessionRow: View {
             }
         }
     }
+}
+
+/// One line about a handoff under a session; hovering shows its title and file.
+struct HandoffLine: View {
+    let icon: String, text: String
+    let h: Handoff
+    var tint: Color = Color(red: 0.55, green: 0.7, blue: 1)
+    var body: some View {
+        Label(text, systemImage: icon).lineLimit(1).font(.system(size: 9.5)).foregroundStyle(tint)
+            .padding(.leading, 15)
+            .help("Handoff: \(h.title)\n\(h.fileName) · \(duration(Date().timeIntervalSince(h.created))) " + tr("zpět", "ago"))
+    }
+}
+
+/// The prompt that starts a new session from a handoff.
+func handoffPrompt(_ h: Handoff) -> String {
+    tr("Navaž na práci podle handoffu \(h.id): přečti ho celý, ověř, že pořád platí, a pokračuj prvním dalším krokem.",
+       "Continue the work from the handoff \(h.id): read it in full, check that it still holds, and start with its first next step.")
 }
 
 /// A small button that copies `text` and says so for a moment.
