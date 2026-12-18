@@ -1901,6 +1901,9 @@ struct DesktopCard: View {
         .padding(10)
         .contextMenu {
             ForEach(DeskPart.allCases) { p in Toggle(p.title, isOn: store.deskShows(p)) }
+            Picker(tr("Velikost", "Size"), selection: store.deskPreset) {
+                ForEach(DeskSize.allCases) { Text($0.title).tag(Optional($0)) }
+            }
             Divider()
             if parts.contains(.memory) {
                 Button(tr("Monitor aktivity", "Activity Monitor")) {
@@ -2725,6 +2728,20 @@ struct DesktopCardSettings: View {
                                                                          : tr("Limity, sessions a paměť na ploše", "Limits, sessions and memory at a glance")) {
                 MiniSwitch(on: $store.desktopCard, label: tr("Karta na ploše", "Desktop card"))
             }
+            RowDivider()
+            VStack(alignment: .leading, spacing: 0) {
+                SettingsRow(symbol: "arrow.up.left.and.arrow.down.right", tint: .indigo, title: tr("Velikost", "Size"),
+                            note: DeskSize.matching(store.deskSize) == nil
+                                ? tr("Vlastní (\(Int(store.deskSize.width)) × \(Int(store.deskSize.height))), tažením za roh karty",
+                                     "Custom (\(Int(store.deskSize.width)) × \(Int(store.deskSize.height))), from dragging the card's corner")
+                                : tr("Nebo táhni za pravý dolní roh karty", "Or drag the card's bottom-right corner")) { EmptyView() }
+                Picker("", selection: store.deskPreset) {
+                    ForEach(DeskSize.allCases) { Text($0.title).tag(Optional($0)) }
+                }
+                .pickerStyle(.segmented).labelsHidden().controlSize(.small).frame(maxWidth: .infinity)
+                .padding(.leading, 40).padding(.trailing, 10).padding(.bottom, 8)
+            }
+            .disabled(!store.desktopCard)
             ForEach(DeskPart.allCases) { p in
                 RowDivider()
                 SettingsRow(symbol: p.symbol, tint: p.tint, title: p.title, note: p.note) {
