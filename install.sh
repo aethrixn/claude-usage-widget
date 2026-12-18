@@ -39,7 +39,7 @@ fi
 
 # 1. requirements
 major=$(sw_vers -productVersion | cut -d. -f1)
-(( major >= 26 )) || fail "macOS 26 (Tahoe) or newer is needed; this Mac runs $(sw_vers -productVersion)."
+(( major >= 15 )) || fail "macOS 15 (Sequoia) or newer is needed; this Mac runs $(sw_vers -productVersion)."
 ok "macOS $(sw_vers -productVersion)"
 if ! xcode-select -p >/dev/null 2>&1 || ! command -v swiftc >/dev/null; then
   fail "The Swift toolchain is missing. Run: xcode-select --install   (then run this script again)"

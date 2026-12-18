@@ -4,15 +4,15 @@
 
 **See your Claude plan limits right in the macOS menu bar — no more opening `/usage` to check how much you have left.**
 
-[![macOS 26+](https://img.shields.io/badge/macOS-26%2B%20(Tahoe)-000000?logo=apple&logoColor=white)](#quick-start)
+[![macOS 15+](https://img.shields.io/badge/macOS-15%2B%20(Sequoia)-000000?logo=apple&logoColor=white)](#quick-start)
 [![Swift](https://img.shields.io/badge/Swift-SwiftUI-F05138?logo=swift&logoColor=white)](ClaudeUsageWidget.swift)
 [![Latest release](https://img.shields.io/github/v/release/jandolecekk/claude-usage-widget?label=release)](https://github.com/jandolecekk/claude-usage-widget/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Build](https://github.com/jandolecekk/claude-usage-widget/actions/workflows/build.yml/badge.svg?branch=clean)](https://github.com/jandolecekk/claude-usage-widget/actions/workflows/build.yml)
 
-<img src="docs/screenshot.png" alt="The Claude usage widget panel under its menu bar icon: session and weekly limit rings with forecasts, the week's progress, Claude Code stats, open sessions and Mac memory" width="436">
+<img src="docs/screenshot.png" alt="Left, the top of the widget's panel: session and weekly limit rings with their forecasts, and four Claude Code sessions with context bars; one continues an earlier session and says to hand off after this step with a /session-handoff copy button, another has its handoff ready with a Copy the prompt button. Right, the medium desktop card: the same limit rings, Mac memory and the four sessions, the one at 74 % context highlighted" width="720">
 
-<sub>The panel with demo data (<code>--demo</code>)</sub>
+<sub>The top of the panel and the desktop card, with demo data (<code>--demo</code>)</sub>
 
 </div>
 
@@ -46,7 +46,7 @@ The menu bar icon shows the current 5-hour session limit in % and the number of 
 
 ## Quick start
 
-Requires macOS 26 (Tahoe). Plan limits need [Claude Code](https://claude.com/claude-code) installed and logged in.
+Requires macOS 15 (Sequoia) or newer; on macOS 26 (Tahoe) the desktop card has the Liquid Glass look. Plan limits need [Claude Code](https://claude.com/claude-code) installed and logged in.
 
 ### Let Claude install it
 
@@ -75,7 +75,7 @@ cd claude-usage-widget
 
 ### Or download the app
 
-No developer tools needed. The download is built for Apple silicon; on an Intel Mac, [build it from source](#build-from-source).
+No developer tools needed. The download runs on macOS 15 or newer and is built for Apple silicon; on an Intel Mac, [build it from source](#build-from-source).
 
 1. From the [latest release](https://github.com/jandolecekk/claude-usage-widget/releases/latest), download `ClaudeUsage-<version>.zip` and double-click it to unzip.
 2. Move `ClaudeUsage.app` to `Applications` in your home folder (`~/Applications`; Finder → Go → Home, create the folder if it isn't there).
@@ -112,7 +112,7 @@ Quit with the power button in the panel (desktop mode: right-click → *Quit wid
   - *General*: the ⌃⌥U shortcut, the terminal for *Open in Terminal* (Terminal, iTerm, Ghostty, Warp or WezTerm, whichever are installed), the update check, open at login, language.
   - *Default look* (bottom left, shown once you change something) puts the menu bar and the sections back as they were after install.
 
-  <img src="docs/settings.png" alt="The settings page: a menu bar preview with Session / Week / Both / Icon, the panel sections with drag handles and switches, and the general switches" width="436">
+  <img src="docs/settings.png" alt="The settings page: a menu bar preview with Session / Week / Both / Icon, the panel sections with drag handles and switches, the notifications, the desktop card's size and parts, and the general switches" width="436">
 - **Desktop card**: on by default, medium size, all three parts. Drag it where you want it and drag its bottom-right corner to resize it; position and size are remembered. The content follows the size: a small card shows the rings and the top sessions, from 400 pt wide the sessions get their own column, and memory joins when there is room. Right-click it to pick a size (small, medium, large), switch a part on or off, open Activity Monitor or hide the card. Turn it on or off with *Desktop card* at the bottom of *Mac memory* in the panel or in the settings. It shows what the panel already has, so it costs nothing extra.
 
   <img src="docs/desktop-card.png" alt="The desktop card at medium size: session and weekly limit rings with forecasts and Mac memory on the left, four Claude Code sessions with context bars on the right (one at 74 % highlighted)" width="512">
@@ -221,11 +221,11 @@ Without a handoff skill the widget recommends `/compact` or a new session instea
 | File | What it is |
 |---|---|
 | `ClaudeUsageWidget.swift` | The whole app (SwiftUI + AppKit), one file |
-| `build.sh` | Compiles it with `swiftc` into an ad-hoc signed `ClaudeUsage.app` (notifications need an app bundle) |
+| `build.sh` | Compiles it with `swiftc` for macOS 15 and newer into an ad-hoc signed `ClaudeUsage.app` (notifications need an app bundle) |
 | `install.sh` | Builds, installs to `~/Applications`, starts; `--uninstall` |
 | `.claude/skills/install-widget/SKILL.md` | Install instructions for Claude and other AI assistants |
-| `.github/workflows/build.yml` | CI on every pull request: build, `--version`, `--dump`, demo, `install.sh`, skill and a check for personal paths |
-| `.github/workflows/release.yml` | On a release: builds the app and attaches `ClaudeUsage-<version>.zip` and its `.sha256` |
+| `.github/workflows/build.yml` | CI on every pull request: build, `--version`, `--dump`, demo, `install.sh`, skill and a check for personal paths on macOS 26, then `--version`, `--dump` and demo of the same build on macOS 15 |
+| `.github/workflows/release.yml` | On a release: builds the app (macOS 15+, Apple silicon) and attaches `ClaudeUsage-<version>.zip` and its `.sha256` |
 | `CHANGELOG.md` | What changed in each version |
 
 `@State` doesn't compile without Xcode (the macro plugin is missing), so UI state lives in `UsageStore`.

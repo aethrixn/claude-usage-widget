@@ -2110,7 +2110,7 @@ struct WeekChart: View {
                 HStack {
                     Text(tr("Týden – průběh", "Week – progress")).font(.system(size: 10, weight: .medium)).opacity(0.6)
                     Spacer()
-                    Text(tr("- - rovnoměrné tempo", "- - even pace")).font(.system(size: 9.5)).opacity(0.45)
+                    Text(tr("- - rovnoměrné tempo", "- - even pace")).font(.system(size: 10)).opacity(0.6)
                 }
                 GeometryReader { g in
                     let w = g.size.width, h = g.size.height
@@ -2168,16 +2168,16 @@ struct SubagentRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(a.description).font(.system(size: 11, weight: .medium)).lineLimit(1)
                 Text([a.type, a.model].filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.system(size: 9.5)).opacity(0.5).lineLimit(1)
+                    .font(.system(size: 10)).opacity(0.6).lineLimit(1)
             }
-            Spacer(minLength: 4)
+            .frame(maxWidth: .infinity, alignment: .leading)   // the name gets what the numbers on the right leave
             VStack(alignment: .trailing, spacing: 1) {
                 if let st = a.start {
                     Text(duration((a.running ? Date() : (a.end ?? st)).timeIntervalSince(st)))
                         .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                 }
-                Text(tr("\(compact(a.tokens)) tok · \(a.toolCalls) nástr.", "\(compact(a.tokens)) tok · \(a.toolCalls) tools")).font(.system(size: 9.5)).opacity(0.5)
-            }
+                Text(tr("\(compact(a.tokens)) tok · \(a.toolCalls) nástr.", "\(compact(a.tokens)) tok · \(a.toolCalls) tools")).font(.system(size: 10)).opacity(0.6)
+            }.fixedSize()
         }
     }
 }
@@ -2197,9 +2197,9 @@ struct ContextBar: View {
                 }
             }.frame(height: 4)
             Text("\(compact(s.context.tokens)) / \(compact(s.context.limit))")
-                .font(.system(size: 9.5, design: .rounded)).opacity(0.6)
+                .font(.system(size: 10, design: .rounded)).opacity(0.65)
             if s.cacheExpired {
-                Image(systemName: "snowflake").font(.system(size: 8.5)).opacity(0.5)
+                Image(systemName: "snowflake").font(.system(size: 9)).opacity(0.6)
                     .help(tr("Cache vypršela – další zpráva znovu načte celý kontext", "Cache expired – the next message re-reads the whole context"))
             }
         }
@@ -2243,7 +2243,7 @@ struct MemorySection: View {
         VStack(alignment: .leading, spacing: 10) {
             Button { withAnimation(.snappy) { store.memOpen.toggle() } } label: {
                 HStack(spacing: 6) {
-                    Text(tr("MAC · PAMĚŤ", "MAC · MEMORY")).font(.system(size: 9.5, weight: .semibold)).kerning(0.8).opacity(0.55)
+                    Text(tr("MAC · PAMĚŤ", "MAC · MEMORY")).font(.system(size: 10, weight: .semibold)).kerning(0.8).opacity(0.6)
                     Circle().fill(pressureColor).frame(width: 7, height: 7)
                     Text(tr("tlak ", "pressure ") + m.pressureText).font(.system(size: 10.5)).foregroundStyle(pressureColor).lineLimit(1)
                     Spacer(minLength: 4)
@@ -2268,7 +2268,7 @@ struct MemorySection: View {
             }.frame(height: 6)
 
             // swap goes under the legend when the row has no room for it
-            let swap = Text("swap \(gb(m.swap))").font(.system(size: 9.5)).lineLimit(1).fixedSize()
+            let swap = Text("swap \(gb(m.swap))").font(.system(size: 10)).lineLimit(1).fixedSize()
                 .foregroundStyle(m.swap > 4_000_000_000 ? Color.orange : Color.primary.opacity(0.6))
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) { legends(m); Spacer(minLength: 0); swap }
@@ -2283,7 +2283,7 @@ struct MemorySection: View {
                             Text(a.id).font(.system(size: 11, weight: a.isClaudeCode ? .semibold : .regular)).lineLimit(1)
                                 .foregroundStyle(a.isClaudeCode ? usageColor(0) : Color.primary)
                             if a.processes > 1 {
-                                Text("\(a.processes)×").font(.system(size: 9.5)).opacity(0.45)
+                                Text("\(a.processes)×").font(.system(size: 10)).opacity(0.6)
                             }
                             Spacer()
                             Text(gb(a.bytes)).font(.system(size: 11, weight: .medium, design: .rounded))
@@ -2291,11 +2291,11 @@ struct MemorySection: View {
                     }
                 }
                 HStack {
-                    Text(m.unreadable > 0 ? tr(csCount(m.unreadable, "systémový proces", "systémové procesy", "systémových procesů") + " (root) nelze přečíst", "\(m.unreadable) system processes (root) can't be read") : "").font(.system(size: 9)).opacity(0.4)
+                    Text(m.unreadable > 0 ? tr(csCount(m.unreadable, "systémový proces", "systémové procesy", "systémových procesů") + " (root) nelze přečíst", "\(m.unreadable) system processes (root) can't be read") : "").font(.system(size: 10)).opacity(0.6)
                     Spacer()
                     Button(tr("Monitor aktivity", "Activity Monitor")) {
                         NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
-                    }.buttonStyle(.plain).font(.system(size: 9.5)).foregroundStyle(usageColor(0))
+                    }.buttonStyle(.plain).font(.system(size: 10)).foregroundStyle(usageColor(0))
                 }
             }
             HStack {
@@ -2315,7 +2315,7 @@ struct MemorySection: View {
     func legend(_ c: Color, _ label: String, _ b: UInt64) -> some View {
         HStack(spacing: 3) {
             Circle().fill(c).frame(width: 5, height: 5)
-            Text("\(label) \(gb(b))").font(.system(size: 9.5)).opacity(0.65).lineLimit(1).fixedSize()
+            Text("\(label) \(gb(b))").font(.system(size: 10)).opacity(0.65).lineLimit(1).fixedSize()
         }
     }
 }
@@ -2406,7 +2406,7 @@ struct DesktopCard: View {
         .padding(16)
         .frame(width: size.width, height: size.height)
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .modifier(GlassCard(cornerRadius: 24))
         .overlay(alignment: .bottomTrailing) {
             ZStack {
                 // three short diagonal strokes, like a window's resize corner
@@ -2554,7 +2554,7 @@ struct DeskLimits: View {
                 }.opacity(store.error == nil ? 1 : 0.45)
                 if let e = store.error {
                     Label(e, systemImage: "exclamationmark.triangle.fill").labelStyle(TightLabel())
-                        .font(.system(size: 9.5)).lineLimit(2).opacity(0.8)
+                        .font(.system(size: 10)).lineLimit(2).opacity(0.8)
                 }
             }
         }
@@ -2576,17 +2576,17 @@ struct DeskRing: View {
                     .shadow(color: usageColor(item.percent).opacity(0.5), radius: 4)
                 HStack(alignment: .firstTextBaseline, spacing: 1) {
                     Text("\(Int(item.percent))").font(.system(size: 18, weight: .semibold, design: .rounded))
-                    Text("%").font(.system(size: 9, weight: .medium)).opacity(0.6)
+                    Text("%").font(.system(size: 10, weight: .medium)).opacity(0.6)
                 }
             }
             .frame(width: 58, height: 58)
             Text(item.label).font(.system(size: 11, weight: .semibold)).lineLimit(1)
             VStack(spacing: 1) {
-                Text(resetText(item.resetsAt)).font(.system(size: 9.5)).opacity(0.6)
+                Text(resetText(item.resetsAt)).font(.system(size: 10)).opacity(0.65)
                 if showForecast, let (text, short) = shortForecast(item) {
                     Label(text, systemImage: short ? "exclamationmark.triangle.fill" : "checkmark")
-                        .font(.system(size: 9.5, weight: short ? .semibold : .regular))
-                        .foregroundStyle(short ? AnyShapeStyle(usageColor(90)) : AnyShapeStyle(Color.white.opacity(0.6)))
+                        .font(.system(size: 10, weight: short ? .semibold : .regular))
+                        .foregroundStyle(short ? AnyShapeStyle(usageColor(90)) : AnyShapeStyle(Color.white.opacity(0.65)))
                         .labelStyle(TightLabel())
                 }
                 if showForecast, showBudget, let b = dailyBudget(item) { BudgetLine(budget: b, size: 9.5, muted: .white.opacity(0.6), short: true) }
@@ -2621,7 +2621,7 @@ struct DeskSessions: View {
             ForEach(list.prefix(shown)) { DeskSessionRow(s: $0) }
             if list.count > shown {
                 Text(tr("+ " + csCount(list.count - shown, "další", "další", "dalších") + " v panelu", "+ \(list.count - shown) more in the panel"))
-                    .font(.system(size: 9.5)).opacity(0.5)
+                    .font(.system(size: 10)).opacity(0.6)
             }
         }
     }
@@ -2649,7 +2649,7 @@ struct DeskSessionRow: View {
                     Text("\(Int(s.contextPercent)) %").font(.system(size: 10, weight: .bold, design: .rounded))
                         .foregroundStyle(warn).fixedSize()
                 }
-                Text(statusText).font(.system(size: 9.5)).opacity(0.6).lineLimit(1)
+                Text(statusText).font(.system(size: 10)).opacity(0.65).lineLimit(1)
             }
             if s.context.limit > 0 { ContextBar(s: s).padding(.leading, 13) }
         }
@@ -2678,7 +2678,7 @@ struct DeskMemory: View {
                 Spacer(minLength: 4)
                 Text(gb(m.swap)).font(.system(size: 12, weight: .semibold, design: .rounded))
                     .foregroundStyle(m.swap > 4_000_000_000 ? Color.orange : Color.white)
-                Text("swap").font(.system(size: 9.5)).opacity(0.6)
+                Text("swap").font(.system(size: 10)).opacity(0.6)
             }
             if mode != .compact { MemSparkline(values: store.memHistory) }
             if mode == .full {
@@ -2747,7 +2747,7 @@ struct SessionRow: View {
                         HStack(spacing: 5) {
                             Text(s.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
                             if !s.entrypoint.isEmpty {
-                                Image(systemName: s.isDesktop ? "macwindow" : "terminal").font(.system(size: 8.5)).opacity(0.45)
+                                Image(systemName: s.isDesktop ? "macwindow" : "terminal").font(.system(size: 9)).opacity(0.55)
                                     .help(s.isDesktop ? tr("V aplikaci Claude", "In the Claude app") : tr("V terminálu (CLI)", "In a terminal (CLI)"))
                             }
                             if s.kind == "bg" {
@@ -2756,14 +2756,14 @@ struct SessionRow: View {
                                     .background(Color.primary.opacity(0.15), in: Capsule())
                             }
                         }
-                        Text("\(s.folder) · \(statusText)").font(.system(size: 9.5)).opacity(0.55).lineLimit(1)
+                        Text("\(s.folder) · \(statusText)").font(.system(size: 10)).opacity(0.65).lineLimit(1)
                     }
                     Spacer(minLength: 4)
                     VStack(alignment: .trailing, spacing: 1) {
                         Text(duration(Date().timeIntervalSince(s.startedAt)) + (ram > 0 ? " · " + gb(ram) : ""))
                             .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                         Text(compact(tokens) + " tok" + (s.subagents.isEmpty ? "" : " · \(running > 0 ? "\(running)/" : "")\(s.subagents.count) ag."))
-                            .font(.system(size: 9.5)).opacity(0.5)
+                            .font(.system(size: 10)).opacity(0.6)
                     }
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).opacity(0.4)
                         .rotationEffect(.degrees(open ? 90 : 0))
@@ -2795,7 +2795,7 @@ struct SessionRow: View {
                                 .fontWeight(.semibold).padding(.horizontal, 6).padding(.vertical, 2)
                                 .background(Color.green.opacity(0.18), in: Capsule())
                         }
-                        .buttonStyle(.plain).font(.system(size: 9.5)).foregroundStyle(.green)
+                        .buttonStyle(.plain).font(.system(size: 10)).foregroundStyle(.green)
                         .help(s.isDesktop ? tr("Zkopíruje pokyn k navázání; vlož ho do nové session v aplikaci Claude",
                                                "Copies the prompt to continue; paste it into a new session in the Claude app")
                                           : tr("Otevře \(store.terminalName) s novou session, která na handoff naváže (pokyn je i ve schránce)",
@@ -2813,9 +2813,9 @@ struct SessionRow: View {
                                                 : tr("Na nový úkol nová session", "New task, new session")))
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    CopyButton(text: s.handoffCommand ?? "/compact", store: store)
+                    CopyButton(text: s.handoffCommand ?? "/compact", store: store).fixedSize()   // never cut the command
                 }
-                .font(.system(size: 9.5))
+                .font(.system(size: 10))
                 .foregroundStyle(s.contextLevel >= 2 ? Color(red: 1, green: 0.45, blue: 0.4) : Color(red: 1, green: 0.72, blue: 0.3))
                 .padding(.leading, 15)
             }
@@ -2823,20 +2823,20 @@ struct SessionRow: View {
             if open {
                 VStack(alignment: .leading, spacing: 7) {
                     if s.subagents.isEmpty {
-                        Text(tr("Žádní subagenti", "No subagents")).font(.system(size: 10.5)).opacity(0.5)
+                        Text(tr("Žádní subagenti", "No subagents")).font(.system(size: 10.5)).opacity(0.6)
                     } else {
                         ForEach(s.subagents.prefix(8)) { SubagentRow(a: $0) }
                         if s.subagents.count > 8 {
-                            Text(tr("+ " + csCount(s.subagents.count - 8, "další", "další", "dalších"), "+ \(s.subagents.count - 8) more")).font(.system(size: 9.5)).opacity(0.45)
+                            Text(tr("+ " + csCount(s.subagents.count - 8, "další", "další", "dalších"), "+ \(s.subagents.count - 8) more")).font(.system(size: 10)).opacity(0.6)
                         }
                     }
                     HStack(spacing: 12) {
                         Button(tr("Otevřít složku", "Open folder")) { NSWorkspace.shared.open(URL(fileURLWithPath: s.cwd)) }
                         Button(tr("Otevřít v \(store.terminalName)", "Open in \(store.terminalName)")) { store.openTerminal(at: s.cwd) }
                             .help(tr("Nové okno terminálu ve složce session", "A new terminal window in the session's folder"))
-                        Text(verbatim: "PID \(s.pid)").opacity(0.45)
+                        Text(verbatim: "PID \(s.pid)").opacity(0.6)
                     }
-                    .font(.system(size: 9.5)).buttonStyle(.plain).foregroundStyle(usageColor(0))
+                    .font(.system(size: 10)).buttonStyle(.plain).foregroundStyle(usageColor(0))
                 }
                 .padding(.leading, 15)
                 .transition(.opacity.combined(with: .move(edge: .top)))
@@ -2851,7 +2851,7 @@ struct HandoffLine: View {
     let h: Handoff
     var tint: Color = Color(red: 0.55, green: 0.7, blue: 1)
     var body: some View {
-        Label(text, systemImage: icon).lineLimit(1).font(.system(size: 9.5)).foregroundStyle(tint)
+        Label(text, systemImage: icon).lineLimit(1).font(.system(size: 10)).foregroundStyle(tint)
             .padding(.leading, 15)
             .help("Handoff: \(h.title)\n\(h.fileName) · \(duration(Date().timeIntervalSince(h.created))) " + tr("zpět", "ago"))
     }
@@ -2897,34 +2897,37 @@ struct SessionsSection: View {
         if store.sessions.isEmpty {
             // nothing to unfold: say so instead of an expandable "0 open · 0 active"
             HStack {
-                Text("SESSIONS").font(.system(size: 9.5, weight: .semibold)).kerning(0.8).opacity(0.55)
+                Text("SESSIONS").font(.system(size: 10, weight: .semibold)).kerning(0.8).opacity(0.6)
                 Text(tr("Žádná otevřená session Claude Code", "No open Claude Code sessions")).font(.system(size: 10.5)).opacity(0.6).lineLimit(1)
                 Spacer(minLength: 0)
             }
         } else {
         VStack(alignment: .leading, spacing: 10) {
             Button { withAnimation(.snappy) { store.sessionsOpen.toggle() } } label: {
-                HStack {
-                    Text("SESSIONS").font(.system(size: 9.5, weight: .semibold)).kerning(0.8).opacity(0.55)
+                HStack(spacing: 4) {
+                    Text("SESSIONS").font(.system(size: 10, weight: .semibold)).kerning(0.8).opacity(0.6).fixedSize()
                     let counts = Text(tr(csCount(store.sessions.count, "otevřená", "otevřené", "otevřených") + " · " + csCount(busy, "aktivní", "aktivní", "aktivních"),
                                          "\(store.sessions.count) open · \(busy) active")).font(.system(size: 10.5)).opacity(0.75).lineLimit(1)
                     // one line: without room for both, the context fill wins (it is the one that can need action)
-                    if let top = store.sessions.map(\.contextPercent).max(), top >= 1 {
-                        let ctx = Text(tr("· max kontext \(Int(top)) %", "· max context \(Int(top))%")).font(.system(size: 10.5)).lineLimit(1)
-                            .foregroundStyle(top >= ContextWarn.second ? Color.red : top >= ContextWarn.first ? Color.orange : Color.primary.opacity(0.75))
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 4) { counts; ctx }
-                            HStack(spacing: 4) {
-                                Text(tr("\(store.sessions.count) · \(busy) aktivní", "\(store.sessions.count) · \(busy) active"))
-                                    .font(.system(size: 10.5)).opacity(0.75).lineLimit(1)
-                                ctx
+                    Group {
+                        if let top = store.sessions.map(\.contextPercent).max(), top >= 1 {
+                            let ctx = Text(tr("· max kontext \(Int(top)) %", "· max context \(Int(top))%")).font(.system(size: 10.5)).lineLimit(1)
+                                .foregroundStyle(top >= ContextWarn.second ? Color.red : top >= ContextWarn.first ? Color.orange : Color.primary.opacity(0.75))
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 4) { counts; ctx }
+                                HStack(spacing: 4) {
+                                    Text(tr("\(store.sessions.count) · \(busy) aktivní", "\(store.sessions.count) · \(busy) active"))
+                                        .font(.system(size: 10.5)).opacity(0.75).lineLimit(1)
+                                    ctx
+                                }
+                                counts
                             }
+                        } else {
                             counts
                         }
-                    } else {
-                        counts
                     }
-                    Spacer(minLength: 4)
+                    // all the room the title and chevron leave: with a spacer's gaps "4 otevřené" no longer fits in Czech
+                    .frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).opacity(0.4)
                         .rotationEffect(.degrees(open ? 90 : 0))
                 }.contentShape(Rectangle())
@@ -3004,7 +3007,7 @@ struct TodaySection: View {
 
 struct SectionTitle: View {
     let text: String
-    var body: some View { Text(text).font(.system(size: 9.5, weight: .semibold)).kerning(0.8).opacity(0.55) }
+    var body: some View { Text(text).font(.system(size: 10, weight: .semibold)).kerning(0.8).opacity(0.6) }
 }
 
 /// Where the tokens of the last 7 days went: per project (the folder Claude Code ran in) or per model.
@@ -3087,7 +3090,7 @@ struct SettingsRow<Control: View>: View {
             IconTile(symbol: symbol, tint: tint)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.system(size: 12))
-                if let note { Text(note).font(.system(size: 10)).opacity(0.55).fixedSize(horizontal: false, vertical: true) }
+                if let note { Text(note).font(.system(size: 10)).opacity(0.65).fixedSize(horizontal: false, vertical: true) }
             }
             Spacer(minLength: 8)
             control
@@ -3425,7 +3428,7 @@ struct SettingsView: View {
         HStack(alignment: .firstTextBaseline) {
             SectionTitle(text: text)
             Spacer()
-            if let hint { Text(hint).font(.system(size: 10)).opacity(0.45) }
+            if let hint { Text(hint).font(.system(size: 10)).opacity(0.6) }
         }.padding(.horizontal, 4)
     }
 
@@ -3443,7 +3446,7 @@ struct SettingsView: View {
                             Text(tr("Obojí", "Both")).tag("both")
                             Text(tr("Ikona", "Icon")).tag("icon")
                         }.pickerStyle(.segmented).labelsHidden().controlSize(.small).frame(maxWidth: .infinity)
-                        Text(menuBarHint).font(.system(size: 10)).opacity(0.55).fixedSize(horizontal: false, vertical: true)
+                        Text(menuBarHint).font(.system(size: 10)).opacity(0.65).fixedSize(horizontal: false, vertical: true)
                     }.padding(.horizontal, 10).padding(.vertical, 8)
                     RowDivider()
                     SettingsRow(symbol: "bolt.fill", tint: .green, title: tr("Pracující sessions", "Working sessions"),
@@ -3457,7 +3460,7 @@ struct SettingsView: View {
             groupTitle(tr("PANEL", "PANEL"), tr("přetáhni ☰ pro pořadí", "drag ☰ to reorder"))
             SectionOrderList(store: store)
             Text(tr("Kroužky limitů jsou vždy nahoře.", "The limit rings always stay on top."))
-                .font(.system(size: 10)).opacity(0.45).padding(.horizontal, 4)
+                .font(.system(size: 10)).opacity(0.6).padding(.horizontal, 4)
             Spacer().frame(height: 8)
 
             groupTitle(tr("NOTIFIKACE", "NOTIFICATIONS"))
@@ -3526,7 +3529,7 @@ struct SettingsView: View {
                 .opacity(store.appearanceIsDefault ? 0 : 1).disabled(store.appearanceIsDefault)
                 .help(tr("Menu bar, pořadí a viditelnost sekcí jako po instalaci", "Menu bar, section order and visibility as after install"))
                 Spacer()
-                Text("Claude usage widget \(appVersion)").font(.system(size: 10)).opacity(0.45)
+                Text("Claude usage widget \(appVersion)").font(.system(size: 10)).opacity(0.6)
             }.padding(.horizontal, 4).padding(.top, 6)
         }
     }
@@ -3545,9 +3548,26 @@ struct CardBackground: ViewModifier {
     let popover: Bool
     func body(content: Content) -> some View {
         if popover {
-            content   // the menu-bar popover already brings its own Liquid Glass
+            content   // the menu-bar popover brings its own background (Liquid Glass on macOS 26)
         } else {
-            content.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 30, style: .continuous)).padding(12)
+            content.modifier(GlassCard(cornerRadius: 30)).padding(12)
+        }
+    }
+}
+
+/// The card's background with white text on top: Liquid Glass on macOS 26; before it (macOS 15) a
+/// dark translucent material with a thin light edge, which keeps the white text readable on any
+/// wallpaper.
+struct GlassCard: ViewModifier {
+    let cornerRadius: CGFloat
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if #available(macOS 26, *) {
+            content.glassEffect(.regular, in: shape)
+        } else {
+            content
+                .background(shape.fill(.regularMaterial).environment(\.colorScheme, .dark))
+                .overlay(shape.strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5))
         }
     }
 }
@@ -3630,7 +3650,7 @@ struct WidgetView: View {
                 }.buttonStyle(.plain).opacity(0.6).help(store.notificationsOn ? tr("Notifikace zapnuté", "Notifications on") : tr("Notifikace vypnuté", "Notifications off"))
                 .accessibilityLabel(tr("Notifikace", "Notifications")).accessibilityValue(store.notificationsOn ? tr("zapnuto", "on") : tr("vypnuto", "off"))
                 Button { store.english.toggle() } label: {
-                    Text(store.english ? "CZ" : "EN").font(.system(size: 9.5, weight: .bold))
+                    Text(store.english ? "CZ" : "EN").font(.system(size: 10, weight: .bold))
                 }.buttonStyle(.plain).opacity(0.6).help(tr("Switch to English", "Přepnout do češtiny")).accessibilityLabel(tr("Switch to English", "Přepnout do češtiny"))
                 if popover {
                     Button { NSApp.terminate(nil) } label: {
@@ -3688,7 +3708,7 @@ struct WidgetView: View {
                 } else if let u = store.updated {
                     Text(tr("aktualizováno ", "updated ") + u.formatted(date: .omitted, time: .shortened)).font(.system(size: 10))
                 }
-            }.opacity(0.5)
+            }.opacity(0.6)
             }
         }
         .foregroundStyle(popover ? Color.primary : .white)
