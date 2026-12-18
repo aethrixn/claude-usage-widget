@@ -852,7 +852,7 @@ final class UsageStore: ObservableObject {
             ses("d1", "Checkout redesign", "storefront", "busy", up: 48, idle: 0, ctx: 412_000, tok: 31_400_000,
                 subs: [sub("Audit payment form states", "Sonnet 5.5", mins: 6, running: true, tok: 820_000, tools: 23)]),
             ses("d2", "Fix flaky e2e tests", "storefront", "shell", up: 22, idle: 0, ctx: 168_000, tok: 9_800_000),
-            ses("d3", "API rate limiter", "gateway", "idle", up: 95, idle: 4, ctx: 286_000, tok: 21_700_000),
+            ses("d3", "API rate limiter", "gateway", "idle", up: 95, idle: 4, ctx: 742_000, tok: 21_700_000),
             ses("d4", "Release notes 2.4", "docs", "idle", up: 130, idle: 74, ctx: 92_000, tok: 3_100_000)]
         openSessions = ["d1"]
         sessionsOpen = true
@@ -2926,6 +2926,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         if store.demo { store.loadDemo() }
         if CommandLine.arguments.contains("--desktop") { setUpDesktop() } else { setUpMenuBar() }
+        cardBag = store.objectWillChange.sink { [weak self] _ in
+            DispatchQueue.main.async { self?.syncDesktopCard() }
+        }
+        syncDesktopCard()
         if store.demo { return }
         watchdog.start()
         diag.notice("started \(appVersion), screens: \(Self.screensText())")
@@ -2935,10 +2939,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         UsageStore.restoreLoginItem()
         store.setLaunchAtLoginState()
         Notifier.shared.setUp()
-        cardBag = store.objectWillChange.sink { [weak self] _ in
-            DispatchQueue.main.async { self?.syncDesktopCard() }
-        }
-        syncDesktopCard()
         store.start()
     }
 
