@@ -2835,6 +2835,14 @@ struct SessionsSection: View {
     var open: Bool { store.sessionsOpen }
     var body: some View {
         let busy = store.sessions.filter { $0.status != "idle" }.count
+        if store.sessions.isEmpty {
+            // nothing to unfold: say so instead of an expandable "0 open · 0 active"
+            HStack {
+                Text("SESSIONS").font(.system(size: 9.5, weight: .semibold)).kerning(0.8).opacity(0.55)
+                Text(tr("Žádná otevřená session Claude Code", "No open Claude Code sessions")).font(.system(size: 10.5)).opacity(0.6).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+        } else {
         VStack(alignment: .leading, spacing: 10) {
             Button { withAnimation(.snappy) { store.sessionsOpen.toggle() } } label: {
                 HStack {
@@ -2867,6 +2875,7 @@ struct SessionsSection: View {
                     ForEach(store.sessions) { SessionRow(s: $0, tokens: store.local.perSession[$0.id] ?? 0, store: store) }
                 }.transition(.opacity)
             }
+        }
         }
     }
 }
