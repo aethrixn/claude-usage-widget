@@ -271,5 +271,6 @@
   "Don't check for updates": "Nekontrolovat aktualizace",
   "Quit widget": "Ukončit widget",
   "Session %d%%": "Session %d %%",
-  "Week %d%%": "Týden %d %%"
+  "Week %d%%": "Týden %d %%",
+  "%d ag.": "%d ag."
 }
