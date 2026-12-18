@@ -1,4 +1,6 @@
 {
+  "Language": "Jazyk",
+  "System (%@)": "Podle systému (%@)",
   "Session (5 h)": "Session (5 h)",
   "Week – all": "Týden – vše",
   "Week – %@": "Týden – %@",
@@ -246,7 +248,6 @@
   "Once a day on GitHub": "Jednou denně na GitHubu",
   "Open at login": "Spouštět po přihlášení",
   "Allow it in Settings → Login Items": "Povol v Nastavení → Položky po přihlášení",
-  "Language": "Jazyk",
   "Default look": "Výchozí vzhled",
   "Menu bar, section order and visibility as after install": "Menu bar, pořadí a viditelnost sekcí jako po instalaci",
   "The weekly limit in %%.": "Týdenní limit v %%.",
@@ -270,6 +271,5 @@
   "Don't check for updates": "Nekontrolovat aktualizace",
   "Quit widget": "Ukončit widget",
   "Session %d%%": "Session %d %%",
-  "Week %d%%": "Týden %d %%",
-  "System (%@)": "Podle systému (%@)"
+  "Week %d%%": "Týden %d %%"
 }

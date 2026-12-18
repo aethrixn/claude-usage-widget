@@ -29,6 +29,12 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' ClaudeUsage.app/Contents/Info.plist)" = "$want"
           grep -q "^## $want " CHANGELOG.md   # every version has a changelog entry
 
+      - name: Translations match the code
+        run: |
+          # every Localizations/<code>.json has every key, no unused one, the same placeholders, all plural forms
+          ClaudeUsage.app/Contents/MacOS/ClaudeUsage --check-translations
+          test "$(ClaudeUsage.app/Contents/MacOS/ClaudeUsage --strings | wc -l)" -gt 100
+
       - name: Dump (no Claude Code login here, so plan limits report an error)
         run: ClaudeUsage.app/Contents/MacOS/ClaudeUsage --dump
 
@@ -91,6 +97,9 @@ jobs:
 
       - name: Version
         run: ClaudeUsage.app/Contents/MacOS/ClaudeUsage --version | grep '^Claude usage widget '
+
+      - name: Translations shipped in the bundle
+        run: ClaudeUsage.app/Contents/MacOS/ClaudeUsage --check-translations
 
       - name: Dump (no Claude Code login here, so plan limits report an error)
         run: ClaudeUsage.app/Contents/MacOS/ClaudeUsage --dump

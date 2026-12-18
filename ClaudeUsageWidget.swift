@@ -277,6 +277,111 @@ func L(_ key: String, _ args: LArg...) -> String {
     }.joined()
 }
 
+/// Tools for translators and CI (Localizations/README.md). The English keys come from
+/// Contents/Resources/keys.json, which `build.sh` writes from the `L("…")` literals in the source.
+enum TranslationTools {
+    static func keys() -> [String]? {
+        guard let url = Bundle.main.url(forResource: "keys", withExtension: "json"),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String]
+    }
+
+    static func fail(_ message: String) -> Never {
+        FileHandle.standardError.write((message + "\n").data(using: .utf8)!)
+        exit(1)
+    }
+
+    static func json(_ s: String) -> String {
+        let d = try! JSONSerialization.data(withJSONObject: s, options: [.fragmentsAllowed, .withoutEscapingSlashes])
+        return String(decoding: d, as: UTF8.self)
+    }
+
+    /// `--strings`: every English key, one a line. `--strings <code>`: that language's file with every
+    /// key in source order; what is not translated yet is "" (the check reports it), unused keys are dropped.
+    static func printStrings(code: String?) {
+        guard let keys = keys() else { fail("no keys.json in the app's Resources: build the app with ./build.sh") }
+        guard let code else { keys.forEach { print($0) }; return }
+        let table = Lang.load(code)
+        let lines = keys.map { k -> String in
+            switch table[k] {
+            case .plural(let forms)?:
+                let order = ["zero", "one", "two", "few", "many", "other"]
+                let inner = forms.sorted { (order.firstIndex(of: $0.key) ?? 9) < (order.firstIndex(of: $1.key) ?? 9) }
+                    .map { "    \(json($0.key)): \(json($0.value))" }.joined(separator: ",\n")
+                return "  \(json(k)): {\n\(inner)\n  }"
+            case .text(let s)?: return "  \(json(k)): \(json(s))"
+            case nil: return "  \(json(k)): \"\""
+            }
+        }
+        print("{\n" + lines.joined(separator: ",\n") + "\n}")
+        let unused = table.keys.filter { !keys.contains($0) }.sorted()
+        if !unused.isEmpty { FileHandle.standardError.write("dropped \(unused.count) keys the code no longer uses\n".data(using: .utf8)!) }
+    }
+
+    /// `--check-translations [folder]`: every translation file has every key, no unused key, the same
+    /// placeholders as the English key, and all plural forms its language needs. Exit 1 on a problem.
+    static func check(folder: URL?) -> Int32 {
+        guard let keys = keys() else { fail("no keys.json in the app's Resources: build the app with ./build.sh") }
+        guard let folder, let files = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else {
+            fail("no Localizations folder")
+        }
+        var problems = 0
+        func report(_ file: String, _ message: String) { problems += 1; print("\(file): \(message)") }
+        let keySet = Set(keys)
+        for k in keys where Lang.placeholders(k) == nil { report("ClaudeUsageWidget.swift", "key \(json(k)) has a lone %; write %% for a percent sign") }
+        for file in files.filter({ $0.hasSuffix(".json") }).sorted() {
+            let code = String(file.dropLast(5))
+            let before = problems
+            if Locale(identifier: "en").localizedString(forIdentifier: code) == nil || code.contains("_") {
+                report(file, "\(code) is not a language code like de, fr or pt-BR")
+            }
+            let table: [String: Lang.Entry]
+            do { table = try Lang.parse(Data(contentsOf: folder.appendingPathComponent(file))) } catch {
+                report(file, (error as? Lang.FileError)?.message ?? error.localizedDescription); continue
+            }
+            if code != "en" {
+                for k in keys where table[k] == nil { report(file, "missing \(json(k))") }
+            }
+            let needed = Lang.pluralCategories(code).union(["other"])
+            for (k, entry) in table.sorted(by: { $0.key < $1.key }) {
+                guard keySet.contains(k) else { report(file, "unused key \(json(k)) (not in the code; remove it)"); continue }
+                guard let want = Lang.placeholders(k) else { continue }
+                func same(_ text: String, mayDrop count: Int? = nil) -> Bool {
+                    guard var have = Lang.placeholders(text) else { return false }
+                    if let count, have[count] == nil { have[count] = want[count] }
+                    return have == want
+                }
+                func describe(_ p: [Int: Character]) -> String {
+                    p.isEmpty ? "none" : p.sorted { $0.key < $1.key }.map { "%\($0.key + 1)$\($0.value)" }.joined(separator: " ")
+                }
+                switch entry {
+                case .text(let s):
+                    if s.isEmpty { report(file, "not translated yet: \(json(k))") }
+                    else if !same(s) {
+                        report(file, "placeholders of \(json(s)) (\(Lang.placeholders(s).map(describe) ?? "a lone %, write %%")) differ from the key's (\(describe(want)))")
+                    }
+                case .plural(let forms):
+                    guard let count = want.filter({ $0.value == "d" }).keys.min() else {
+                        report(file, "\(json(k)) has plural forms but no %d to count with"); continue
+                    }
+                    let unknown = Set(forms.keys).subtracting(["zero", "one", "two", "few", "many", "other"])
+                    if !unknown.isEmpty { report(file, "\(json(k)): unknown plural forms \(unknown.sorted()); use zero, one, two, few, many, other") }
+                    let missing = needed.subtracting(forms.keys)
+                    if !missing.isEmpty { report(file, "\(json(k)): \(code) needs the plural forms \(missing.sorted())") }
+                    for (form, s) in forms.sorted(by: { $0.key < $1.key }) {
+                        if s.isEmpty { report(file, "not translated yet: \(json(k)) (\(form))") }
+                        else if !same(s, mayDrop: count) {
+                            report(file, "\(json(k)) (\(form)): placeholders differ from the key's (\(describe(want)))")
+                        }
+                    }
+                }
+            }
+            if problems == before { print("\(file): ok (\(code == "en" ? "\(table.count) plural forms" : "\(table.count) of \(keys.count) keys"))") }
+        }
+        return problems == 0 ? 0 : 1
+    }
+}
+
 extension Date {
     /// A date or time in the chosen language (and the system's region): "14:05", "18. 12. 2026 14:05".
     func shown(date: Date.FormatStyle.DateStyle = .omitted, time: Date.FormatStyle.TimeStyle = .shortened) -> String {
@@ -4445,6 +4550,15 @@ struct Main {
             let s = SMAppService.mainApp.status
             print("open at login: " + (s == .enabled ? "on" : s == .requiresApproval ? "needs approval in System Settings → Login Items" : "off"))
             exit(s == .requiresApproval ? 2 : 0)
+        }
+        // --strings [code]: the English keys, or a language's file to fill in; --check-translations [folder]
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--strings") {
+            TranslationTools.printStrings(code: args.dropFirst(i + 1).first.flatMap { $0.hasPrefix("-") ? nil : $0 })
+            return
+        }
+        if let i = args.firstIndex(of: "--check-translations") {
+            exit(TranslationTools.check(folder: args.dropFirst(i + 1).first.map { URL(fileURLWithPath: $0) } ?? Lang.folder))
         }
         if CommandLine.arguments.contains("--dump") {   // print what the widget sees, for debugging
             let scanStart = Date()
