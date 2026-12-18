@@ -39,15 +39,40 @@ The menu bar icon shows the current 5-hour session limit in % and the number of 
 
 ## Quick start
 
-Requires macOS 26 (Tahoe). Plan limits need [Claude Code](https://claude.com/claude-code) installed and logged in.
+Requires macOS 26 (Tahoe). Plan limits need [Claude Code](https://claude.com/claude-code) installed and logged in. Three ways to install:
 
-**Let Claude install it.** Paste this into Claude Code (or another AI assistant that can run commands on your Mac):
+### Download the app
+
+No developer tools needed. The download is built for Apple silicon; on an Intel Mac, [build it from source](#build-from-source).
+
+1. From the [latest release](https://github.com/jandolecekk/claude-usage-widget/releases/latest), download `ClaudeUsage-<version>.zip` and double-click it to unzip.
+2. Move `ClaudeUsage.app` to `Applications` in your home folder (`~/Applications`; Finder → Go → Home, create the folder if it isn't there).
+3. Open it. The first time, macOS blocks it (see below). Once it runs, look for ✳ in the menu bar; *Open at login* is a switch in the settings (the gear in the panel).
+
+**Why macOS blocks it the first time.** The app is signed, but not notarized by Apple (that needs a paid Apple developer account), so on first launch macOS says it can't verify that the app is free of malware. To open it anyway:
+
+- Click **Done**, open **System Settings → Privacy & Security**, scroll down to *Security*, click **Open Anyway** next to the message about ClaudeUsage and confirm with your password or Touch ID. From then on it opens normally. (Right-click → *Open* used to skip this check; since macOS 15 it no longer does.)
+- Or in Terminal, before opening it:
+
+  ```sh
+  xattr -dr com.apple.quarantine ~/Applications/ClaudeUsage.app
+  ```
+
+  macOS marks every file downloaded from the internet as "quarantined" and checks only marked apps. This removes the mark from this one app, so it opens like an app you built yourself. Only do this for apps you trust.
+
+Want to check the download first? Put the `.sha256` file from the release next to the zip and run `shasum -a 256 -c ClaudeUsage-<version>.zip.sha256` in that folder; it prints `OK`. The zip is built from the tagged source by [a GitHub Actions workflow](.github/workflows/release.yml), so you can see exactly what went into it.
+
+To update, quit the widget, download the new zip and replace the app (macOS may ask once more for the new copy). Settings and *Open at login* are kept.
+
+### Let Claude install it
+
+Paste this into Claude Code (or another AI assistant that can run commands on your Mac):
 
 > Install the Claude usage widget from https://github.com/jandolecekk/claude-usage-widget by following `.claude/skills/install-widget/SKILL.md` in that repository.
 
 It clones the repo, asks whether to open the widget at login, builds and installs it, fixes what it can and checks that it works. Already have the repo open in Claude Code? Type `/install-widget`.
 
-**Or do it yourself:**
+### Build from source
 
 ```sh
 git clone https://github.com/jandolecekk/claude-usage-widget.git
@@ -171,6 +196,7 @@ Each kind can be turned off in the settings (*Notifications*), all of them with 
 | `install.sh` | Builds, installs to `~/Applications`, starts; `--uninstall` |
 | `.claude/skills/install-widget/SKILL.md` | Install instructions for Claude and other AI assistants |
 | `.github/workflows/build.yml` | CI on every pull request: build, `--version`, `--dump`, demo, `install.sh`, skill and a check for personal paths |
+| `.github/workflows/release.yml` | On a release: builds the app and attaches `ClaudeUsage-<version>.zip` and its `.sha256` |
 | `CHANGELOG.md` | What changed in each version |
 
 `@State` doesn't compile without Xcode (the macro plugin is missing), so UI state lives in `UsageStore`.
@@ -183,11 +209,11 @@ Each kind can be turned off in the settings (*Notifications*), all of them with 
 
 ## Updates
 
-The panel tells you when a new version is out (checked once a day). To update, run `git pull && ./install.sh` in the repository folder, or ask Claude:
+The panel tells you when a new version is out (checked once a day). Installed from the download? Get the new zip from the [latest release](https://github.com/jandolecekk/claude-usage-widget/releases/latest) and replace the app. Built from source? Run `git pull && ./install.sh` in the repository folder, or ask Claude:
 
 > Update the Claude usage widget from https://github.com/jandolecekk/claude-usage-widget by following `.claude/skills/install-widget/SKILL.md` in that repository.
 
-See [CHANGELOG.md](CHANGELOG.md) for what changed. Releasing a version: bump `appVersion` in `ClaudeUsageWidget.swift`, add it to the changelog, then tag `vX.Y.Z` and publish a GitHub release.
+See [CHANGELOG.md](CHANGELOG.md) for what changed. Releasing a version: bump `appVersion` in `ClaudeUsageWidget.swift`, add it to the changelog, then tag `vX.Y.Z` and publish a GitHub release. The [release workflow](.github/workflows/release.yml) checks that the tag matches `appVersion` and attaches the zip; pushing just the tag creates a draft release with the zip, ready for its notes.
 
 ## License
 
