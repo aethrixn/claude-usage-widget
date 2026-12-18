@@ -6,7 +6,8 @@ The version lives in `appVersion` at the top of `ClaudeUsageWidget.swift`; `buil
 
 ### New
 - **Desktop card** is now a small dashboard instead of memory only. It shows the **plan limits** (the session and weekly rings with the reset time and the forecast line), your **Claude Code sessions** (working ones first, status, name and the context bar; a session at 70 % context or more stands out in its warning color) and **Mac memory** as before. It uses the data the widget already has, without extra refreshes.
-- A *Desktop card* group in the settings: the card on or off and each part on or off. All parts are on by default; right-click the card to switch parts too.
+- **Resizable**: drag the card's bottom-right corner, or pick small, medium (the default) or large in the settings or the card's right-click menu. Size and position are remembered. The content fits the size: up to three sessions first, then memory, then more sessions, the rest as "+N more in the panel"; from 400 pt wide the sessions get their own column.
+- A *Desktop card* group in the settings: the card on or off, its size and each part on or off. All parts are on by default; right-click the card to switch parts too. The switch at the bottom of *Mac memory* in the panel turns the card on or off as before.
 
 ### Changed
 - The *Memory on desktop* switch moved from *General* to the new group as *Desktop card*. Your choice and the card's position carry over.

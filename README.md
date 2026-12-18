@@ -35,7 +35,7 @@ The menu bar icon shows the current 5-hour session limit in % and the number of 
 - ⌨️ **Shortcut** ⌃⌥U opens and closes the panel from anywhere.
 - ⚙️ **Settings** (the gear in the panel header): what the menu bar shows (session %, weekly %, both or just the icon; working sessions on or off, with a live preview), and the panel's sections in your order: drag to rearrange, switch off what you don't need.
 - 🚀 **Open at login** with one switch in the settings.
-- 🪟 **Desktop card**: a glass card on the desktop with the plan limits (session and weekly rings with the forecast), your Claude Code sessions (working or waiting, context fill; a session at 70 % context or more stands out) and Mac memory. Each part can be switched off; drag the card anywhere.
+- 🪟 **Desktop card**: a compact glass card on the desktop with the plan limits (session and weekly rings with the forecast), your Claude Code sessions (working or waiting, context fill; a session at 70 % context or more stands out) and Mac memory. Make it as big as you like: what fits is shown, the rest of the sessions as "+N more". Each part can be switched off.
 
 ## Quick start
 
@@ -75,14 +75,14 @@ Quit with the power button in the panel (desktop mode: right-click → *Quit wid
   - *Menu bar*: the session limit, the weekly limit, both (`27 · 38%`) or just the icon, and the number of working sessions (●2) on or off. The preview above shows what you'll get. Warnings (▲ memory, ⚠︎ limit) show in every mode.
   - *Panel*: the sections under the limit rings, in the order the panel shows them. Drag a row by its ☰ handle to move it (or right-click it → *Move up*, *Move down*, *Move to top*, *Move to bottom*) and switch off what you don't need: week progress, limits per model, Claude Code today, projects and models, tips, sessions, Mac memory. The rings always stay on top.
   - *Notifications*: each kind on or off, the limit warnings, when a finished session counts, quiet hours and a test notification ([details](#notifications)).
-  - *Desktop card*: the card on or off, and which parts it shows: plan limits, Claude Code sessions, Mac memory.
+  - *Desktop card*: the card on or off, its size (small, medium, large, or whatever you dragged it to) and which parts it shows: plan limits, Claude Code sessions, Mac memory.
   - *General*: the ⌃⌥U shortcut, the terminal for *Open in Terminal* (Terminal, iTerm, Ghostty, Warp or WezTerm, whichever are installed), the update check, open at login, language.
   - *Default look* (bottom left, shown once you change something) puts the menu bar and the sections back as they were after install.
 
   <img src="docs/settings.png" alt="The settings page: a menu bar preview with Session / Week / Both / Icon, the panel sections with drag handles and switches, and the general switches" width="436">
-- **Desktop card**: on by default with all three parts. Drag it where you want it; the position is remembered. Right-click it to switch a part on or off, open Activity Monitor or hide the card (bring it back in the settings or with the switch at the bottom of *Mac memory* in the panel). It shows what the panel already has, so it costs nothing extra.
+- **Desktop card**: on by default, medium size, all three parts. Drag it where you want it and drag its bottom-right corner to resize it; position and size are remembered. The content follows the size: a small card shows the rings and the top sessions, from 400 pt wide the sessions get their own column, and memory joins when there is room. Right-click it to pick a size (small, medium, large), switch a part on or off, open Activity Monitor or hide the card. Turn it on or off with *Desktop card* at the bottom of *Mac memory* in the panel or in the settings. It shows what the panel already has, so it costs nothing extra.
 
-  <img src="docs/desktop-card.png" alt="The desktop card: session and weekly limit rings with forecasts, four Claude Code sessions with context bars (one at 74 % highlighted), and Mac memory with swap, history and top apps" width="322">
+  <img src="docs/desktop-card.png" alt="The desktop card at medium size: session and weekly limit rings with forecasts and Mac memory on the left, four Claude Code sessions with context bars on the right (one at 74 % highlighted)" width="512">
 - **Usage · 7 days**: switch between *Projects* and *Models*. Shares are of all tokens, cache included, like the numbers above it; the five largest are shown, the rest as *other*.
 - **Right-click the panel**: refresh, settings, switch language, turn the ⌃⌥U shortcut off or on, open at login, update check on or off, the version, quit.
 - Plan limits refresh every 5 minutes, sessions and memory every 10 seconds.
