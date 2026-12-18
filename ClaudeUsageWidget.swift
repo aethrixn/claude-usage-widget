@@ -2142,9 +2142,10 @@ struct MemorySection: View {
                 HStack(spacing: 6) {
                     Text(tr("MAC · PAMĚŤ", "MAC · MEMORY")).font(.system(size: 9.5, weight: .semibold)).kerning(0.8).opacity(0.55)
                     Circle().fill(pressureColor).frame(width: 7, height: 7)
-                    Text(tr("tlak ", "pressure ") + m.pressureText).font(.system(size: 10.5)).foregroundStyle(pressureColor)
-                    Spacer()
-                    Text("\(gb(m.used)) / \(gb(m.total))").font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    Text(tr("tlak ", "pressure ") + m.pressureText).font(.system(size: 10.5)).foregroundStyle(pressureColor).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(String(format: "%.1f / %.0f GB", Double(m.used) / 1_073_741_824, Double(m.total) / 1_073_741_824))
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded)).lineLimit(1).fixedSize()
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).opacity(0.4)
                         .rotationEffect(.degrees(store.memOpen ? 90 : 0))
                 }.contentShape(Rectangle())
@@ -2163,12 +2164,12 @@ struct MemorySection: View {
                 .clipShape(Capsule())
             }.frame(height: 6)
 
-            HStack(spacing: 10) {
-                legend(Color(red: 0.4, green: 0.7, blue: 1), tr("aplikace", "app"), m.app)
-                legend(Color(red: 0.75, green: 0.55, blue: 1), tr("pevná", "wired"), m.wired)
-                legend(Color(red: 1, green: 0.72, blue: 0.3), tr("komprese", "compressed"), m.compressed)
-                Spacer(minLength: 0)
-                Text("swap \(gb(m.swap))").font(.system(size: 9.5)).foregroundStyle(m.swap > 4_000_000_000 ? Color.orange : Color.primary.opacity(0.6))
+            // swap goes under the legend when the row has no room for it
+            let swap = Text("swap \(gb(m.swap))").font(.system(size: 9.5)).lineLimit(1).fixedSize()
+                .foregroundStyle(m.swap > 4_000_000_000 ? Color.orange : Color.primary.opacity(0.6))
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { legends(m); Spacer(minLength: 0); swap }
+                VStack(alignment: .leading, spacing: 4) { HStack(spacing: 10) { legends(m) }; swap }
             }
 
             if store.memOpen {
@@ -2202,10 +2203,16 @@ struct MemorySection: View {
         }
     }
 
+    @ViewBuilder func legends(_ m: MemStats) -> some View {
+        legend(Color(red: 0.4, green: 0.7, blue: 1), tr("aplikace", "app"), m.app)
+        legend(Color(red: 0.75, green: 0.55, blue: 1), tr("pevná", "wired"), m.wired)
+        legend(Color(red: 1, green: 0.72, blue: 0.3), tr("komprese", "compressed"), m.compressed)
+    }
+
     func legend(_ c: Color, _ label: String, _ b: UInt64) -> some View {
         HStack(spacing: 3) {
             Circle().fill(c).frame(width: 5, height: 5)
-            Text("\(label) \(gb(b))").font(.system(size: 9.5)).opacity(0.65)
+            Text("\(label) \(gb(b))").font(.system(size: 9.5)).opacity(0.65).lineLimit(1).fixedSize()
         }
     }
 }
@@ -2786,13 +2793,25 @@ struct SessionsSection: View {
             Button { withAnimation(.snappy) { store.sessionsOpen.toggle() } } label: {
                 HStack {
                     Text("SESSIONS").font(.system(size: 9.5, weight: .semibold)).kerning(0.8).opacity(0.55)
-                    Text(tr(csCount(store.sessions.count, "otevřená", "otevřené", "otevřených") + " · " + csCount(busy, "aktivní", "aktivní", "aktivních"),
-                            "\(store.sessions.count) open · \(busy) active")).font(.system(size: 10.5)).opacity(0.75)
+                    let counts = Text(tr(csCount(store.sessions.count, "otevřená", "otevřené", "otevřených") + " · " + csCount(busy, "aktivní", "aktivní", "aktivních"),
+                                         "\(store.sessions.count) open · \(busy) active")).font(.system(size: 10.5)).opacity(0.75).lineLimit(1)
+                    // one line: without room for both, the context fill wins (it is the one that can need action)
                     if let top = store.sessions.map(\.contextPercent).max(), top >= 1 {
-                        Text(tr("· max kontext \(Int(top)) %", "· max context \(Int(top))%")).font(.system(size: 10.5))
+                        let ctx = Text(tr("· max kontext \(Int(top)) %", "· max context \(Int(top))%")).font(.system(size: 10.5)).lineLimit(1)
                             .foregroundStyle(top >= ContextWarn.second ? Color.red : top >= ContextWarn.first ? Color.orange : Color.primary.opacity(0.75))
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 4) { counts; ctx }
+                            HStack(spacing: 4) {
+                                Text(tr("\(store.sessions.count) · \(busy) aktivní", "\(store.sessions.count) · \(busy) active"))
+                                    .font(.system(size: 10.5)).opacity(0.75).lineLimit(1)
+                                ctx
+                            }
+                            counts
+                        }
+                    } else {
+                        counts
                     }
-                    Spacer()
+                    Spacer(minLength: 4)
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).opacity(0.4)
                         .rotationEffect(.degrees(open ? 90 : 0))
                 }.contentShape(Rectangle())
