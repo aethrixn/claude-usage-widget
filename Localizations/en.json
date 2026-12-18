@@ -1,0 +1,10 @@
+{
+  "%d sessions idle for over 1 h hold %@ – close them.": {
+    "one": "%d session idle for over 1 h holds %@ – close it.",
+    "other": "%d sessions idle for over 1 h hold %@ – close them."
+  },
+  "%d system processes (root) can't be read": {
+    "one": "%d system process (root) can't be read",
+    "other": "%d system processes (root) can't be read"
+  }
+}
