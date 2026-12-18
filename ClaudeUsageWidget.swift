@@ -1937,13 +1937,15 @@ struct Ring: View {
                         .foregroundStyle(short ? AnyShapeStyle(usageColor(90)) : AnyShapeStyle(.primary.opacity(0.6)))
                         .labelStyle(TightLabel())
                 }
+                if showForecast, let b = dailyBudget(item) { BudgetLine(budget: b, size: 10.5, muted: .primary.opacity(0.6)) }
             }
         }
         .frame(maxWidth: .infinity)
         // VoiceOver: one element, "Session (5 h): 27 %, resets in 3 h 23 min, lasts at this pace"
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.label)
-        .accessibilityValue(["\(Int(item.percent)) %", resetText(item.resetsAt), showForecast ? shortForecast(item)?.0 : nil]
+        .accessibilityValue(["\(Int(item.percent)) %", resetText(item.resetsAt), showForecast ? shortForecast(item)?.0 : nil,
+                             showForecast ? dailyBudget(item)?.text() : nil]
             .compactMap { $0?.nonEmpty }.joined(separator: ", "))
     }
 }
@@ -2034,6 +2036,25 @@ struct TightLabel: LabelStyle {
     }
 }
 
+/// The daily budget of a weekly limit: muted, or in the warning color when the last 24 h used more.
+struct BudgetLine: View {
+    let budget: DailyBudget
+    let size: CGFloat
+    let muted: Color
+    var short = false
+    var body: some View {
+        Label(budget.text(short: short), systemImage: "calendar")
+            .font(.system(size: size, weight: budget.over ? .semibold : .regular))
+            .foregroundStyle(budget.over ? usageColor(70) : muted)
+            .labelStyle(TightLabel())
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .help(budget.over ? tr("Za posledních 24 h padlo víc, než kolik denně vychází do resetu.",
+                                   "The last 24 h used more than this a day; at that pace the limit runs out before the reset.")
+                              : tr("Kolik limitu můžeš denně využít, aby vydržel do resetu.",
+                                   "How much of the limit you can use a day so it lasts until the reset."))
+    }
+}
+
 struct Bar: View {
     let item: LimitItem
     var showForecast = true
@@ -2042,10 +2063,12 @@ struct Bar: View {
             HStack {
                 Text(item.label).font(.system(size: 11.5, weight: .medium))
                 Spacer()
-                // bars only speak up when the limit runs out early
+                // the forecast only when the limit runs out early; otherwise the daily budget
                 if showForecast, let (text, short) = shortForecast(item), short {
                     Label(text, systemImage: "exclamationmark.triangle.fill").labelStyle(TightLabel())
                         .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(usageColor(90))
+                } else if showForecast, let b = dailyBudget(item) {
+                    BudgetLine(budget: b, size: 10.5, muted: .primary.opacity(0.55))
                 }
                 Text("\(Int(item.percent)) %").font(.system(size: 11.5, weight: .semibold, design: .rounded))
             }
@@ -3625,7 +3648,7 @@ struct WidgetView: View {
                         .frame(maxWidth: .infinity, minHeight: 120)
                 }
             } else {
-                HStack(spacing: 8) { ForEach(rings) { Ring(item: $0, showForecast: store.error == nil) } }.opacity(store.error == nil ? 1 : 0.4)
+                HStack(alignment: .top, spacing: 8) { ForEach(rings) { Ring(item: $0, showForecast: store.error == nil) } }.opacity(store.error == nil ? 1 : 0.4)
                 if let e = store.error {
                     StaleBanner(error: e, updated: store.updated)
                     if store.needsLogin { LimitsHelp(store: store) }
