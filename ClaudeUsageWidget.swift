@@ -149,9 +149,18 @@ struct SessionInfo: Identifiable {
     var context = ContextInfo()
 
     var contextPercent: Double { context.limit > 0 ? Double(context.tokens) / Double(context.limit) * 100 : 0 }
+    /// 0 below the first context warning, 1 from the first, 2 from the second.
+    var contextLevel: Int { contextPercent >= ContextWarn.second ? 2 : contextPercent >= ContextWarn.first ? 1 : 0 }
     var idleFor: TimeInterval { status == "idle" ? Date().timeIntervalSince(updatedAt) : 0 }
     /// Prompt cache has expired, so the next message re-reads the whole context at full price.
     var cacheExpired: Bool { status == "idle" && context.tokens > 0 && idleFor > context.cacheTTL }
+}
+
+/// The two context warnings in % of the window, shared by the notification, the tip and the bar colours
+/// (defaults keys "ctxWarn1" / "ctxWarn2").
+enum ContextWarn {
+    static var first: Double { Double(UserDefaults.standard.object(forKey: "ctxWarn1") as? Int ?? 70) }
+    static var second: Double { max(first + 1, Double(UserDefaults.standard.object(forKey: "ctxWarn2") as? Int ?? 85)) }
 }
 
 struct ContextInfo {
@@ -739,13 +748,13 @@ final class UsageStore: ObservableObject {
                 }
             }
             // context shrank below the warnings (/compact, auto-compact): warn again when it fills up
-            if s.context.limit > 0, s.contextPercent < 80 {
-                Notifier.shared.forget([80, 90].map { "ctx-\(s.id)-\($0)" })
+            if s.context.limit > 0, s.contextLevel == 0 {
+                Notifier.shared.forget([1, 2].map { "ctx-\(s.id)-\($0)" })
             }
-            for t in [80.0, 90.0] where s.contextPercent >= t {
-                Notifier.shared.send(.context, key: "ctx-\(s.id)-\(Int(t))",
+            for level in [1, 2] where s.contextLevel >= level {
+                Notifier.shared.send(.context, key: "ctx-\(s.id)-\(level)",
                                      title: tr("Kontext \(s.name): \(Int(s.contextPercent)) %", "Context \(s.name): \(Int(s.contextPercent))%"),
-                                     body: t >= 90 ? tr("Blíží se auto-compact. Zadej /compact, nebo začni novou session.",
+                                     body: level == 2 ? tr("Blíží se auto-compact. Zadej /compact, nebo začni novou session.",
                                                         "Auto-compact is close. Run /compact or start a new session.")
                                                    : tr("Na nový úkol je lepší nová session (nebo /compact).",
                                                         "A new task is better in a new session (or /compact)."))
@@ -810,11 +819,11 @@ final class UsageStore: ObservableObject {
                                                                  "Weekly limit \(Int(w.percent))% – \(resetText(w.resetsAt))."), urgent: w.percent >= 90))
         }
         for s in sessions {
-            if s.contextPercent >= 70 {
+            if s.contextLevel >= 1 {
                 out.append(Tip(id: "ctx-\(s.id)", icon: "rectangle.stack.badge.minus",
                                text: tr("\(s.name): kontext \(Int(s.contextPercent)) % – na nový úkol nová session, jinak /compact.",
                                        "\(s.name): context \(Int(s.contextPercent))% – new task, new session; otherwise /compact."),
-                               urgent: s.contextPercent >= 85))
+                               urgent: s.contextLevel >= 2))
             }
         }
         if mem.pressure >= 2 {
@@ -828,7 +837,7 @@ final class UsageStore: ObservableObject {
             }
             out.append(Tip(id: "mem", icon: "memorychip", text: t, urgent: mem.pressure >= 4))
         }
-        let cold = sessions.filter { $0.contextPercent < 70 && $0.cacheExpired && $0.context.tokens >= 150_000 }
+        let cold = sessions.filter { $0.contextLevel == 0 && $0.cacheExpired && $0.context.tokens >= 150_000 }
         if !cold.isEmpty {
             let names = cold.prefix(3).map(\.name).joined(separator: ", ") + (cold.count > 3 ? " +\(cold.count - 3)" : "")
             out.append(Tip(id: "cache", icon: "snowflake",
@@ -1688,8 +1697,8 @@ struct SubagentRow: View {
 struct ContextBar: View {
     let s: SessionInfo
     var color: Color {
-        s.contextPercent >= 85 ? Color(red: 1, green: 0.38, blue: 0.35) :
-        s.contextPercent >= 70 ? Color(red: 1, green: 0.72, blue: 0.3) : Color(red: 0.4, green: 0.75, blue: 1)
+        s.contextLevel >= 2 ? Color(red: 1, green: 0.38, blue: 0.35) :
+        s.contextLevel >= 1 ? Color(red: 1, green: 0.72, blue: 0.3) : Color(red: 0.4, green: 0.75, blue: 1)
     }
     var body: some View {
         HStack(spacing: 7) {
@@ -2336,7 +2345,8 @@ struct NotificationSettings: View {
                 }
                 RowDivider()
                 SettingsRow(symbol: "text.line.last.and.arrowtriangle.forward", tint: .teal, title: tr("Plný kontext", "Context filling up"),
-                            note: tr("Session na 80 a 90 % kontextu", "A session at 80 and 90% of its context")) {
+                            note: tr("Session na \(Int(ContextWarn.first)) a \(Int(ContextWarn.second)) % kontextu",
+                                     "A session at \(Int(ContextWarn.first)) and \(Int(ContextWarn.second))% of its context")) {
                     MiniSwitch(on: kind(.context), label: tr("Plný kontext", "Context filling up"))
                 }
                 RowDivider()
