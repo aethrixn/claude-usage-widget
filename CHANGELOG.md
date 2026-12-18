@@ -2,6 +2,13 @@
 
 The version lives in `appVersion` at the top of `ClaudeUsageWidget.swift`; `build.sh` copies it into the app. Releases are tagged `vX.Y.Z` on GitHub, and the widget checks once a day whether a newer one is out.
 
+## 1.8.0 — 2026-12-18
+
+### New
+- **Claude Code status line**: `ClaudeUsage --statusline` prints one line for Claude Code's `statusLine` command, e.g. `Opus 5.5 · ctx 42% · 5h 27% · week 38%`. The model and context fill come from the JSON Claude Code pipes in (or the session's transcript), coloured by the context warnings, with your handoff skill named past the first one. The session and weekly limits use the panel's colours and add *runs out …* when the current pace uses them up before the reset; a per-model weekly limit joins at 70 %. `--no-color` (or `NO_COLOR`) prints plain text. Setup in the README under *Claude Code status line*.
+- The widget writes the last fetched limits to `~/Library/Application Support/ClaudeUsage/limits.json` after each fetch. `--statusline` reads only that file (about 15 ms, no API call), so it needs the widget running; limits older than 15 minutes show dim with their age, a missing cache shows `limits ?`.
+- `--dump` reports the age of that cache.
+
 ## 1.5.1 — 2026-12-18
 
 ### Fixed
