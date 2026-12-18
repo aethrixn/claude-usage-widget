@@ -37,7 +37,7 @@ The menu bar icon shows the current 5-hour session limit in % and the number of 
 - 💡 **Tips**: session pace, a weekly limit that runs out within a day, weekly limit ≥ 70 %, context at its first warning (70 % by default), cold cache (idle longer than the cache TTL with a context of 150k+), memory pressure.
 - 🧠 **Mac memory**: used / total, app / wired / compressed, swap, pressure, top apps.
 - 🔔 **Notifications** when you approach a limit, a used-up limit is back, a weekly limit is about to run out early, a session finishes a longer run, context fills up or memory pressure turns critical. Each kind, the thresholds and quiet hours are set in the settings ([details](#notifications)).
-- ⚠️ **Honest about stale data**: when the limits can't be fetched (login ended, token expired, rate limit, offline), the panel dims the last known numbers, says when they are from and why, and the menu bar shows `42%?`.
+- ⚠️ **Honest about stale data**: when the limits can't be fetched (login ended, token expired, rate limit, offline), the panel dims the last known numbers, says when they are from and why, and the menu bar shows `42%?`. Without a Claude Code login it tells you how to log in, with *Open Terminal* and *Try again* buttons.
 - ⌨️ **Shortcut** ⌃⌥U opens and closes the panel from anywhere.
 - ⚙️ **Settings** (the gear in the panel header): what the menu bar shows (session %, weekly %, both or just the icon; working sessions on or off, with a live preview), and the panel's sections in your order: drag to rearrange, switch off what you don't need.
 - 🚀 **Open at login** with one switch in the settings.
@@ -78,7 +78,7 @@ No developer tools needed. The download is built for Apple silicon; on an Intel 
 
 1. From the [latest release](https://github.com/jandolecekk/claude-usage-widget/releases/latest), download `ClaudeUsage-<version>.zip` and double-click it to unzip.
 2. Move `ClaudeUsage.app` to `Applications` in your home folder (`~/Applications`; Finder → Go → Home, create the folder if it isn't there).
-3. Open it. The first time, macOS blocks it (see below). Once it runs, look for ✳ in the menu bar and the [desktop card](#using-it) on your desktop; *Open at login* is a switch in the settings (the gear in the panel).
+3. Open it. The first time, macOS blocks it (see below). Once it runs, look for ✳ in the menu bar and the [desktop card](#using-it) on your desktop; *Open at login* is a switch in the settings (the gear in the panel). Not logged in to Claude Code yet? The panel tells you how, with an *Open Terminal* button.
 
 **Why macOS blocks it the first time.** The app is signed, but not notarized by Apple (that needs a paid Apple developer account), so on first launch macOS says it can't verify that the app is free of malware. To open it anyway:
 
@@ -116,7 +116,7 @@ Quit with the power button in the panel (desktop mode: right-click → *Quit wid
   <img src="docs/desktop-card.png" alt="The desktop card at medium size: session and weekly limit rings with forecasts and Mac memory on the left, four Claude Code sessions with context bars on the right (one at 74 % highlighted)" width="512">
 - **Usage · 7 days**: switch between *Projects* and *Models*. Shares are of all tokens, cache included, like the numbers above it; the five largest are shown, the rest as *other*.
 - **Right-click the panel**: refresh, settings, switch language, turn the ⌃⌥U shortcut off or on, open at login, update check on or off, the version, quit.
-- Plan limits refresh every 5 minutes, sessions and memory every 10 seconds.
+- Plan limits refresh every 5 minutes and right after the Mac wakes, sessions and memory every 10 seconds.
 
 ## More details
 

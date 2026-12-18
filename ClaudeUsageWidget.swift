@@ -8,7 +8,7 @@ import os
 import UniformTypeIdentifiers
 
 /// The released version (also written into Info.plist by build.sh) and where releases live.
-let appVersion = "1.5.0"
+let appVersion = "1.5.1"
 let repoSlug = "jandolecekk/claude-usage-widget"
 
 /// Diagnostics: panel open/close, shortcut, limit fetches and main-thread stalls. Never tokens, never session names.
@@ -835,6 +835,8 @@ final class UsageStore: ObservableObject {
     @Published var local = LocalStats()
     @Published var updated: Date?
     @Published var error: String?
+    /// The last limits error needs a new Claude Code login (the panel then offers to open a terminal).
+    @Published var needsLogin = false
     @Published var sessions: [SessionInfo] = []
     /// Handoffs in the open sessions' folders, newest first, with the sessions they link.
     @Published var handoffs: [Handoff] = []
@@ -1199,8 +1201,8 @@ final class UsageStore: ObservableObject {
             var t = tr("Paměť pod tlakem (\(mem.pressureText), swap \(gb(mem.swap))).", "Memory under pressure (\(mem.pressureText), swap \(gb(mem.swap))).")
             if let top = mem.apps.first { t += tr(" Nejvíc: \(top.id) \(gb(top.bytes)).", " Top: \(top.id) \(gb(top.bytes)).") }
             if idleBytes > 300_000_000 {
-                t += tr(" \(idleCC.count) session nečinných přes 1 h drží \(gb(idleBytes)) – zavři je.",
-                        " \(idleCC.count) sessions idle for over 1 h hold \(gb(idleBytes)) – close them.")
+                t += tr(" " + csCount(idleCC.count, "session nečinná", "session nečinné", "session nečinných") + " přes 1 h drží \(gb(idleBytes)) – zavři je.",
+                        " \(idleCC.count) \(idleCC.count == 1 ? "session" : "sessions") idle for over 1 h hold \(gb(idleBytes)) – close them.")
             }
             out.append(Tip(id: "mem", icon: "memorychip", text: t, urgent: mem.pressure >= 4))
         }
@@ -1307,21 +1309,26 @@ final class UsageStore: ObservableObject {
         guard !refreshing else { return }
         refreshing = true
         Task.detached {
-            let local = LocalScanner.scan()
+            // the log scan runs beside the limits fetch: on a first launch it reads 7 days of logs
+            // (10–20 s), and the limits, which take a second, used to wait for it
+            async let scanned = LocalScanner.scan()
             let remote = await RemoteUsage.fetch()
             await MainActor.run {
-                self.local = local
                 switch remote {
                 case .success(let r):
                     diag.notice("limits: \(r.limits.map { "\($0.kind) \(Int($0.percent))%" }.joined(separator: ", "))")
                     LimitHistory.record(r.limits)
                     self.limits = r.limits; self.plan = r.plan
-                    self.updated = Date(); self.error = nil
+                    self.updated = Date(); self.error = nil; self.needsLogin = false
                     self.limitAlerts()
                 case .failure(let e):
                     diag.error("limits failed: \(e.message)")
-                    self.error = e.message
+                    self.error = e.message; self.needsLogin = e.needsLogin
                 }
+            }
+            let local = await scanned
+            await MainActor.run {
+                self.local = local
                 self.refreshing = false
             }
         }
@@ -1358,6 +1365,7 @@ enum UpdateCheck {
 struct WidgetError: Error {
     let message: String
     var tokenStale = false   // the CLI can fix it by refreshing its token (expired / rejected)
+    var needsLogin = false   // only a new `claude` → /login fixes it
 }
 
 enum RemoteUsage {
@@ -1381,12 +1389,13 @@ enum RemoteUsage {
         return (json["claudeAiOauth"] as? [String: Any], false)
     }
 
+    /// "max" + "default_claude_max_5x" → "Max 5x" (it read "Max · Max 5x"); another plan with a Max tier
+    /// keeps both, e.g. "Team · Max 5x".
     static func planName(_ sub: String?, _ tier: String?) -> String {
-        var s = (sub ?? "").capitalized
-        if let t = tier, let r = t.range(of: #"max_(\d+)x"#, options: .regularExpression) {
-            s += " · Max " + t[r].replacingOccurrences(of: "max_", with: "")
-        }
-        return s
+        let s = (sub ?? "").capitalized
+        guard let t = tier, let r = t.range(of: #"max_(\d+)x"#, options: .regularExpression) else { return s }
+        let max = "Max " + t[r].replacingOccurrences(of: "max_", with: "")
+        return s.isEmpty || s == "Max" ? max : s + " · " + max
     }
 
     /// The access token lives ~8 h; Claude Code refreshes it only when the CLI runs, and the desktop app
@@ -1437,17 +1446,17 @@ enum RemoteUsage {
                                                     "The Keychain isn't answering (maybe an access prompt is waiting). Will try again.")))
         }
         guard let c = login else {
-            return .failure(WidgetError(message: tr("Nenalezen login Claude Code – ", "Claude Code login not found – ") + relogin))
+            return .failure(WidgetError(message: tr("Nenalezen login Claude Code – ", "Claude Code login not found – ") + relogin, needsLogin: true))
         }
         // The desktop app passes its own token to its sessions and doesn't touch the Keychain item,
         // so the CLI login there can end (loginEnded, empty token) while Claude Code keeps working.
         guard let token = c["accessToken"] as? String, !token.isEmpty, c["loginEnded"] == nil else {
-            return .failure(WidgetError(message: tr("Login Claude Code CLI skončil – ", "Claude Code CLI login ended – ") + relogin))
+            return .failure(WidgetError(message: tr("Login Claude Code CLI skončil – ", "Claude Code CLI login ended – ") + relogin, needsLogin: true))
         }
         // refresh a little ahead of expiry, so the next 5-minute tick doesn't hit a dead token
         if let exp = c["expiresAt"] as? Double, exp > 0, exp / 1000 < Date().timeIntervalSince1970 + 300 {
             if exp / 1000 < Date().timeIntervalSince1970 {
-                return .failure(WidgetError(message: tr("Token vypršel – ", "Token expired – ") + relogin, tokenStale: true))
+                return .failure(WidgetError(message: tr("Token vypršel – ", "Token expired – ") + relogin, tokenStale: true, needsLogin: true))
             }
             _ = refreshTokenViaCLI()   // still valid for a few minutes: use it now, the CLI renews it
         }
@@ -1466,7 +1475,7 @@ enum RemoteUsage {
             }
             rateLimitedUntil = nil
             if (resp as? HTTPURLResponse)?.statusCode == 401 {
-                return .failure(WidgetError(message: tr("Token odmítnut (401) – ", "Token rejected (401) – ") + relogin, tokenStale: true))
+                return .failure(WidgetError(message: tr("Token odmítnut (401) – ", "Token rejected (401) – ") + relogin, tokenStale: true, needsLogin: true))
             }
             guard (resp as? HTTPURLResponse)?.statusCode == 200,
                   let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -1489,7 +1498,8 @@ enum RemoteUsage {
             return .success(Result(limits: items,
                                    plan: planName(c["subscriptionType"] as? String, c["rateLimitTier"] as? String)))
         } catch {
-            return .failure(WidgetError(message: "Offline"))
+            return .failure(WidgetError(message: tr("Anthropic není dostupný (offline?). Zkusím to znovu za 5 min.",
+                                                    "Can't reach Anthropic (offline?). Trying again in 5 min.")))
         }
     }
 }
@@ -1739,6 +1749,11 @@ extension UsageStore {
 
 func capFirst(_ s: String) -> String { s.prefix(1).uppercased() + s.dropFirst() }
 
+/// A count with its Czech noun form: 1 → `one`, 2–4 → `few`, 0 and 5+ → `many` ("1 otevřená", "3 otevřené", "5 otevřených").
+func csCount(_ n: Int, _ one: String, _ few: String, _ many: String) -> String {
+    "\(n) " + (n == 1 ? one : (2...4).contains(n) ? few : many)
+}
+
 func duration(_ secs: TimeInterval) -> String {
     let t = Int(max(0, secs))
     if t < 60 { return "\(t) s" }
@@ -1896,6 +1911,11 @@ struct Ring: View {
             }
         }
         .frame(maxWidth: .infinity)
+        // VoiceOver: one element, "Session (5 h): 27 %, resets in 3 h 23 min, lasts at this pace"
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(item.label)
+        .accessibilityValue(["\(Int(item.percent)) %", resetText(item.resetsAt), showForecast ? shortForecast(item)?.0 : nil]
+            .compactMap { $0?.nonEmpty }.joined(separator: ", "))
     }
 }
 
@@ -1917,6 +1937,47 @@ struct UpdateBanner: View {
         }
         .padding(8)
         .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// No limits yet and the fetch failed: what is wrong, what to do, and buttons for it. The usual first
+/// run of someone who installed the app without being logged in to the Claude Code CLI.
+struct NoLimits: View {
+    @ObservedObject var store: UsageStore
+    let error: String
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: store.needsLogin ? "person.crop.circle.badge.exclamationmark" : "exclamationmark.triangle")
+                .font(.system(size: 26)).foregroundStyle(usageColor(0))
+            Text(store.needsLogin ? tr("Limity potřebují login Claude Code", "Plan limits need your Claude Code login")
+                                  : tr("Limity se nepodařilo načíst", "Couldn't load the plan limits"))
+                .font(.system(size: 13, weight: .semibold))
+            Text(store.needsLogin
+                 ? LocalizedStringKey(tr("V Terminálu spusť `claude`, zadej `/login` a pak dej Zkusit znovu. Sessions, spotřeba a paměť níže fungují i bez něj.",
+                      "Run `claude` in Terminal, type `/login`, then Try again. Sessions, usage and memory below work without it."))
+                 : LocalizedStringKey(stringLiteral: error))
+                .font(.system(size: 11)).opacity(0.7).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            LimitsHelp(store: store)
+        }
+        .frame(maxWidth: .infinity, minHeight: 120)
+        .padding(.vertical, 6)
+    }
+}
+
+/// Open a terminal (to log in) and try the fetch again.
+struct LimitsHelp: View {
+    @ObservedObject var store: UsageStore
+    var body: some View {
+        HStack(spacing: 8) {
+            if store.needsLogin {
+                Button(tr("Otevřít \(store.terminalName)", "Open \(store.terminalName)")) {
+                    store.openTerminal(at: FileManager.default.homeDirectoryForCurrentUser.path)
+                }
+                .buttonStyle(.borderedProminent).tint(usageColor(0))
+            }
+            Button(tr("Zkusit znovu", "Try again")) { store.refresh() }.buttonStyle(.bordered)
+        }
+        .controlSize(.small)
     }
 }
 
@@ -2132,9 +2193,10 @@ struct MemorySection: View {
                 HStack(spacing: 6) {
                     Text(tr("MAC · PAMĚŤ", "MAC · MEMORY")).font(.system(size: 9.5, weight: .semibold)).kerning(0.8).opacity(0.55)
                     Circle().fill(pressureColor).frame(width: 7, height: 7)
-                    Text(tr("tlak ", "pressure ") + m.pressureText).font(.system(size: 10.5)).foregroundStyle(pressureColor)
-                    Spacer()
-                    Text("\(gb(m.used)) / \(gb(m.total))").font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    Text(tr("tlak ", "pressure ") + m.pressureText).font(.system(size: 10.5)).foregroundStyle(pressureColor).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(String(format: "%.1f / %.0f GB", Double(m.used) / 1_073_741_824, Double(m.total) / 1_073_741_824))
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded)).lineLimit(1).fixedSize()
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).opacity(0.4)
                         .rotationEffect(.degrees(store.memOpen ? 90 : 0))
                 }.contentShape(Rectangle())
@@ -2153,12 +2215,12 @@ struct MemorySection: View {
                 .clipShape(Capsule())
             }.frame(height: 6)
 
-            HStack(spacing: 10) {
-                legend(Color(red: 0.4, green: 0.7, blue: 1), tr("aplikace", "app"), m.app)
-                legend(Color(red: 0.75, green: 0.55, blue: 1), tr("pevná", "wired"), m.wired)
-                legend(Color(red: 1, green: 0.72, blue: 0.3), tr("komprese", "compressed"), m.compressed)
-                Spacer(minLength: 0)
-                Text("swap \(gb(m.swap))").font(.system(size: 9.5)).foregroundStyle(m.swap > 4_000_000_000 ? Color.orange : Color.primary.opacity(0.6))
+            // swap goes under the legend when the row has no room for it
+            let swap = Text("swap \(gb(m.swap))").font(.system(size: 9.5)).lineLimit(1).fixedSize()
+                .foregroundStyle(m.swap > 4_000_000_000 ? Color.orange : Color.primary.opacity(0.6))
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { legends(m); Spacer(minLength: 0); swap }
+                VStack(alignment: .leading, spacing: 4) { HStack(spacing: 10) { legends(m) }; swap }
             }
 
             if store.memOpen {
@@ -2177,7 +2239,7 @@ struct MemorySection: View {
                     }
                 }
                 HStack {
-                    Text(m.unreadable > 0 ? tr("\(m.unreadable) systémových procesů (root) nelze přečíst", "\(m.unreadable) system processes (root) can't be read") : "").font(.system(size: 9)).opacity(0.4)
+                    Text(m.unreadable > 0 ? tr(csCount(m.unreadable, "systémový proces", "systémové procesy", "systémových procesů") + " (root) nelze přečíst", "\(m.unreadable) system processes (root) can't be read") : "").font(.system(size: 9)).opacity(0.4)
                     Spacer()
                     Button(tr("Monitor aktivity", "Activity Monitor")) {
                         NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
@@ -2192,10 +2254,16 @@ struct MemorySection: View {
         }
     }
 
+    @ViewBuilder func legends(_ m: MemStats) -> some View {
+        legend(Color(red: 0.4, green: 0.7, blue: 1), tr("aplikace", "app"), m.app)
+        legend(Color(red: 0.75, green: 0.55, blue: 1), tr("pevná", "wired"), m.wired)
+        legend(Color(red: 1, green: 0.72, blue: 0.3), tr("komprese", "compressed"), m.compressed)
+    }
+
     func legend(_ c: Color, _ label: String, _ b: UInt64) -> some View {
         HStack(spacing: 3) {
             Circle().fill(c).frame(width: 5, height: 5)
-            Text("\(label) \(gb(b))").font(.system(size: 9.5)).opacity(0.65)
+            Text("\(label) \(gb(b))").font(.system(size: 9.5)).opacity(0.65).lineLimit(1).fixedSize()
         }
     }
 }
@@ -2497,7 +2565,7 @@ struct DeskSessions: View {
             }
             ForEach(list.prefix(shown)) { DeskSessionRow(s: $0) }
             if list.count > shown {
-                Text(tr("+ \(list.count - shown) dalších v panelu", "+ \(list.count - shown) more in the panel"))
+                Text(tr("+ " + csCount(list.count - shown, "další", "další", "dalších") + " v panelu", "+ \(list.count - shown) more in the panel"))
                     .font(.system(size: 9.5)).opacity(0.5)
             }
         }
@@ -2534,8 +2602,7 @@ struct DeskSessionRow: View {
         .background(hot ? warn.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(hot ? warn.opacity(0.45) : .clear, lineWidth: 0.5))
         .padding(.horizontal, hot ? -6 : 0)
-        .help(hot ? tr("Kontext \(Int(s.contextPercent)) % – na nový úkol nová session, jinak /compact",
-                       "Context \(Int(s.contextPercent))% – new task, new session; otherwise /compact") : s.folder)
+        .help(hot ? tr("Kontext \(Int(s.contextPercent)) %. ", "Context \(Int(s.contextPercent))%. ") + contextAdvice(s) : s.folder)
     }
 }
 
@@ -2705,14 +2772,14 @@ struct SessionRow: View {
                     } else {
                         ForEach(s.subagents.prefix(8)) { SubagentRow(a: $0) }
                         if s.subagents.count > 8 {
-                            Text(tr("+ \(s.subagents.count - 8) dalších", "+ \(s.subagents.count - 8) more")).font(.system(size: 9.5)).opacity(0.45)
+                            Text(tr("+ " + csCount(s.subagents.count - 8, "další", "další", "dalších"), "+ \(s.subagents.count - 8) more")).font(.system(size: 9.5)).opacity(0.45)
                         }
                     }
                     HStack(spacing: 12) {
                         Button(tr("Otevřít složku", "Open folder")) { NSWorkspace.shared.open(URL(fileURLWithPath: s.cwd)) }
                         Button(tr("Otevřít v \(store.terminalName)", "Open in \(store.terminalName)")) { store.openTerminal(at: s.cwd) }
                             .help(tr("Nové okno terminálu ve složce session", "A new terminal window in the session's folder"))
-                        Text("PID \(s.pid)").opacity(0.45)
+                        Text(verbatim: "PID \(s.pid)").opacity(0.45)
                     }
                     .font(.system(size: 9.5)).buttonStyle(.plain).foregroundStyle(usageColor(0))
                 }
@@ -2772,16 +2839,37 @@ struct SessionsSection: View {
     var open: Bool { store.sessionsOpen }
     var body: some View {
         let busy = store.sessions.filter { $0.status != "idle" }.count
+        if store.sessions.isEmpty {
+            // nothing to unfold: say so instead of an expandable "0 open · 0 active"
+            HStack {
+                Text("SESSIONS").font(.system(size: 9.5, weight: .semibold)).kerning(0.8).opacity(0.55)
+                Text(tr("Žádná otevřená session Claude Code", "No open Claude Code sessions")).font(.system(size: 10.5)).opacity(0.6).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+        } else {
         VStack(alignment: .leading, spacing: 10) {
             Button { withAnimation(.snappy) { store.sessionsOpen.toggle() } } label: {
                 HStack {
                     Text("SESSIONS").font(.system(size: 9.5, weight: .semibold)).kerning(0.8).opacity(0.55)
-                    Text(tr("\(store.sessions.count) otevřených · \(busy) aktivních", "\(store.sessions.count) open · \(busy) active")).font(.system(size: 10.5)).opacity(0.75)
+                    let counts = Text(tr(csCount(store.sessions.count, "otevřená", "otevřené", "otevřených") + " · " + csCount(busy, "aktivní", "aktivní", "aktivních"),
+                                         "\(store.sessions.count) open · \(busy) active")).font(.system(size: 10.5)).opacity(0.75).lineLimit(1)
+                    // one line: without room for both, the context fill wins (it is the one that can need action)
                     if let top = store.sessions.map(\.contextPercent).max(), top >= 1 {
-                        Text(tr("· max kontext \(Int(top)) %", "· max context \(Int(top))%")).font(.system(size: 10.5))
+                        let ctx = Text(tr("· max kontext \(Int(top)) %", "· max context \(Int(top))%")).font(.system(size: 10.5)).lineLimit(1)
                             .foregroundStyle(top >= ContextWarn.second ? Color.red : top >= ContextWarn.first ? Color.orange : Color.primary.opacity(0.75))
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 4) { counts; ctx }
+                            HStack(spacing: 4) {
+                                Text(tr("\(store.sessions.count) · \(busy) aktivní", "\(store.sessions.count) · \(busy) active"))
+                                    .font(.system(size: 10.5)).opacity(0.75).lineLimit(1)
+                                ctx
+                            }
+                            counts
+                        }
+                    } else {
+                        counts
                     }
-                    Spacer()
+                    Spacer(minLength: 4)
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).opacity(0.4)
                         .rotationEffect(.degrees(open ? 90 : 0))
                 }.contentShape(Rectangle())
@@ -2791,6 +2879,7 @@ struct SessionsSection: View {
                     ForEach(store.sessions) { SessionRow(s: $0, tokens: store.local.perSession[$0.id] ?? 0, store: store) }
                 }.transition(.opacity)
             }
+        }
         }
     }
 }
@@ -3084,7 +3173,7 @@ struct NotificationSettings: View {
         SettingsCard {
             SettingsRow(symbol: "bell.badge.fill", tint: .red, title: tr("Notifikace", "Notifications"),
                         note: on ? nil : tr("Vypnuté, nic nepřijde", "Off, nothing is sent")) {
-                MiniSwitch(on: $store.notificationsOn)
+                MiniSwitch(on: $store.notificationsOn, label: tr("Notifikace", "Notifications"))
             }
             if store.notifPermission == .denied {
                 HStack(spacing: 6) {
@@ -3138,7 +3227,7 @@ struct NotificationSettings: View {
                 }
                 RowDivider()
                 SettingsRow(symbol: "text.line.last.and.arrowtriangle.forward", tint: .teal, title: tr("Plný kontext", "Context filling up"),
-                            note: tr("Jednou za session; i tip a barva lišty", "Once per session; also the tip and the bar colour")) {
+                            note: tr("Znovu po /compact; i tip a barva lišty", "Again after /compact; also the tip and the bar colour")) {
                     MiniSwitch(on: kind(.context), label: tr("Plný kontext", "Context filling up"))
                 }
                 // shown even with the notification off: the same two values drive the tip and the bar colours
@@ -3304,7 +3393,7 @@ struct SettingsView: View {
                     RowDivider()
                     SettingsRow(symbol: "bolt.fill", tint: .green, title: tr("Pracující sessions", "Working sessions"),
                                 note: tr("Počet za ikonou: ●2", "Count after the icon: ●2")) {
-                        MiniSwitch(on: $store.menuBarBusy)
+                        MiniSwitch(on: $store.menuBarBusy, label: tr("Pracující sessions", "Working sessions"))
                     }
                 }
                 Spacer().frame(height: 8)
@@ -3329,7 +3418,7 @@ struct SettingsView: View {
                 if popover {
                     SettingsRow(symbol: "command", tint: Color(white: 0.45), title: tr("Zkratka ⌃⌥U", "Shortcut ⌃⌥U"),
                                 note: store.hotKeyTaken ? tr("Obsazená jinou aplikací", "Taken by another app") : tr("Otevře panel odkudkoli", "Opens the panel from anywhere")) {
-                        MiniSwitch(on: $store.hotKeyOn).disabled(store.hotKeyTaken)
+                        MiniSwitch(on: $store.hotKeyOn, label: tr("Zkratka ⌃⌥U", "Shortcut ⌃⌥U")).disabled(store.hotKeyTaken)
                     }
                 }
                 if popover { RowDivider() }
@@ -3342,12 +3431,12 @@ struct SettingsView: View {
                 RowDivider()
                 SettingsRow(symbol: "arrow.down.circle.fill", tint: .blue, title: tr("Kontrolovat aktualizace", "Check for updates"),
                             note: tr("Jednou denně na GitHubu", "Once a day on GitHub")) {
-                    MiniSwitch(on: $store.checkUpdates)
+                    MiniSwitch(on: $store.checkUpdates, label: tr("Kontrolovat aktualizace", "Check for updates"))
                 }
                 if popover {
                     RowDivider()
                     SettingsRow(symbol: "power", tint: .green, title: tr("Spouštět po přihlášení", "Open at login")) {
-                        MiniSwitch(on: Binding(get: { store.launchAtLogin }, set: { store.setLaunchAtLogin($0) }))
+                        MiniSwitch(on: Binding(get: { store.launchAtLogin }, set: { store.setLaunchAtLogin($0) }), label: tr("Spouštět po přihlášení", "Open at login"))
                     }
                     if store.loginNeedsApproval || store.loginError != nil {
                         VStack(alignment: .leading, spacing: 3) {
@@ -3477,20 +3566,21 @@ struct WidgetView: View {
                 Spacer()
                 Button { store.refresh() } label: {
                     Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .semibold))
-                }.buttonStyle(.plain).opacity(0.6).help(tr("Obnovit", "Refresh"))
+                }.buttonStyle(.plain).opacity(0.6).help(tr("Obnovit", "Refresh")).accessibilityLabel(tr("Obnovit", "Refresh"))
                 Button { withAnimation(.snappy) { store.settingsOpen = true } } label: {
                     Image(systemName: "gearshape").font(.system(size: 11, weight: .semibold))
-                }.buttonStyle(.plain).opacity(0.6).help(tr("Nastavení", "Settings"))
+                }.buttonStyle(.plain).opacity(0.6).help(tr("Nastavení", "Settings")).accessibilityLabel(tr("Nastavení", "Settings"))
                 Button { store.notificationsOn.toggle() } label: {
                     Image(systemName: store.notificationsOn ? "bell.fill" : "bell.slash").font(.system(size: 11, weight: .semibold))
                 }.buttonStyle(.plain).opacity(0.6).help(store.notificationsOn ? tr("Notifikace zapnuté", "Notifications on") : tr("Notifikace vypnuté", "Notifications off"))
+                .accessibilityLabel(tr("Notifikace", "Notifications")).accessibilityValue(store.notificationsOn ? tr("zapnuto", "on") : tr("vypnuto", "off"))
                 Button { store.english.toggle() } label: {
                     Text(store.english ? "CZ" : "EN").font(.system(size: 9.5, weight: .bold))
-                }.buttonStyle(.plain).opacity(0.6).help(tr("Switch to English", "Přepnout do češtiny"))
+                }.buttonStyle(.plain).opacity(0.6).help(tr("Switch to English", "Přepnout do češtiny")).accessibilityLabel(tr("Switch to English", "Přepnout do češtiny"))
                 if popover {
                     Button { NSApp.terminate(nil) } label: {
                         Image(systemName: "power").font(.system(size: 11, weight: .semibold))
-                    }.buttonStyle(.plain).opacity(0.6).help(tr("Ukončit", "Quit"))
+                    }.buttonStyle(.plain).opacity(0.6).help(tr("Ukončit", "Quit")).accessibilityLabel(tr("Ukončit", "Quit"))
                 }
             }
             }
@@ -3499,11 +3589,18 @@ struct WidgetView: View {
                 SettingsView(store: store, popover: popover)
             } else {
             if rings.isEmpty {
-                Text(store.error ?? tr("Načítám…", "Loading…")).font(.system(size: 12)).opacity(0.7)
-                    .frame(maxWidth: .infinity, minHeight: 120)
+                if let e = store.error {
+                    NoLimits(store: store, error: e)
+                } else {
+                    Text(tr("Načítám…", "Loading…")).font(.system(size: 12)).opacity(0.7)
+                        .frame(maxWidth: .infinity, minHeight: 120)
+                }
             } else {
                 HStack(spacing: 8) { ForEach(rings) { Ring(item: $0, showForecast: store.error == nil) } }.opacity(store.error == nil ? 1 : 0.4)
-                if let e = store.error { StaleBanner(error: e, updated: store.updated) }
+                if let e = store.error {
+                    StaleBanner(error: e, updated: store.updated)
+                    if store.needsLogin { LimitsHelp(store: store) }
+                }
             }
 
             // the sections in the user's order; a section with nothing to show takes no place
@@ -3527,7 +3624,9 @@ struct WidgetView: View {
             if let r = store.newRelease { UpdateBanner(release: r) }
 
             HStack {
-                Text(store.local.topModel).font(.system(size: 10))
+                if store.local.topModel != "—" {
+                    Text(tr("Dnes hlavně \(store.local.topModel)", "Mostly \(store.local.topModel) today")).font(.system(size: 10)).lineLimit(1)
+                }
                 Spacer()
                 if let e = store.error, !rings.isEmpty {
                     Label(e, systemImage: "exclamationmark.triangle.fill").font(.system(size: 10))
@@ -3654,6 +3753,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         Notifier.shared.setUp()
         Notifier.shared.onShowSession = { [weak self] sid in self?.showSession(sid) }
         store.start()
+        // after sleep the limits can be up to 5 minutes old exactly when you look; fetch once the
+        // network is back (a few seconds after waking)
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            diag.notice("woke from sleep")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self?.store.refresh() }
+        }
     }
 
     // MARK: menu bar
