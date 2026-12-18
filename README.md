@@ -268,7 +268,7 @@ The panel tells you when a new version is out (checked once a day). Installed fr
 
 > Update the Claude usage widget from https://github.com/jandolecekk/claude-usage-widget by following `.claude/skills/install-widget/SKILL.md` in that repository.
 
-See [CHANGELOG.md](CHANGELOG.md) for what changed. Releasing a version: bump `appVersion` in `ClaudeUsageWidget.swift`, add it to the changelog, then tag `vX.Y.Z` and publish a GitHub release. The [release workflow](.github/workflows/release.yml) checks that the tag matches `appVersion` and attaches the zip; pushing just the tag creates a draft release with the zip, ready for its notes.
+See [CHANGELOG.md](CHANGELOG.md) for what changed. Releasing a version: bump `appVersion` in `ClaudeUsageWidget.swift`, add it to the changelog, then tag `vX.Y.Z` and publish a GitHub release. The [release workflow](.github/workflows/release.yml) checks that the tag matches `appVersion` and attaches the zip.
 
 ## License
 

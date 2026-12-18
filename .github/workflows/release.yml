@@ -1,22 +1,19 @@
 name: Release
 
-# Builds ClaudeUsage.app for a release and attaches ClaudeUsage-<version>.zip and its .sha256.
-#   - publishing a GitHub release (tag vX.Y.Z): the files are added to that release;
-#   - pushing a tag vX.Y.Z with no release yet: a draft release is created with the files,
-#     ready to get its notes and be published (drafts are not seen by the widget's update check).
-# Run again for the same tag and the files are replaced.
+# Builds ClaudeUsage.app when a GitHub release (tag vX.Y.Z) is published and attaches
+# ClaudeUsage-<version>.zip and its .sha256 to it. Only the published release starts it (not the
+# tag push as well), so each release runs once; retry-on-missing-runner.yml re-runs it when GitHub
+# had no macOS runner for it. Run again for the same tag and the files are replaced.
 
 on:
   release:
     types: [published]
-  push:
-    tags: ['v*']
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.event.release.tag_name || github.ref_name }}
+  group: release-${{ github.event.release.tag_name }}
   cancel-in-progress: false
 
 jobs:
@@ -24,7 +21,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 15
     env:
-      TAG: ${{ github.event.release.tag_name || github.ref_name }}
+      TAG: ${{ github.event.release.tag_name }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
@@ -72,9 +69,4 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           files=("ClaudeUsage-$VERSION.zip" "ClaudeUsage-$VERSION.zip.sha256")
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${files[@]}" --clobber
-          else
-            gh release create "$TAG" "${files[@]}" --draft --verify-tag --title "$VERSION" \
-              --notes "See [CHANGELOG.md](https://github.com/$GH_REPO/blob/$TAG/CHANGELOG.md)."
-          fi
+          gh release upload "$TAG" "${files[@]}" --clobber
