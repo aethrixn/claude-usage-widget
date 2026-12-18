@@ -519,6 +519,18 @@ final class UsageStore: ObservableObject {
     @Published var deskHidden = Set(UserDefaults.standard.stringArray(forKey: "deskHidden") ?? []) {
         didSet { UserDefaults.standard.set(deskHidden.sorted(), forKey: "deskHidden") }
     }
+    /// The card's size (its glass), from a preset or the grip in its corner.
+    @Published var deskSize = UsageStore.savedDeskSize() {
+        didSet { UserDefaults.standard.set(NSStringFromSize(deskSize), forKey: "deskSize") }
+    }
+    static func savedDeskSize() -> CGSize {
+        guard let s = UserDefaults.standard.string(forKey: "deskSize").map(NSSizeFromString), s.width > 0, s.height > 0 else { return DeskSize.medium.size }
+        return DeskSize.clamp(s)
+    }
+    /// The preset the card is at (nil for a dragged size); setting one resizes the card.
+    var deskPreset: Binding<DeskSize?> {
+        Binding(get: { DeskSize.matching(self.deskSize) }, set: { if let p = $0 { self.deskSize = p.size } })
+    }
     var deskParts: [DeskPart] { DeskPart.allCases.filter { !deskHidden.contains($0.rawValue) } }
     func deskShows(_ p: DeskPart) -> Binding<Bool> {
         Binding(get: { !self.deskHidden.contains(p.rawValue) },
@@ -1789,26 +1801,103 @@ struct MemorySection: View {
 /// Context fill from which a session stands out on the desktop card.
 let deskContextWarn = 70.0
 
+/// Ready-made sizes of the desktop card (its glass, without the window's margin). Any size in
+/// between comes from dragging the grip in its bottom-right corner.
+enum DeskSize: String, CaseIterable, Identifiable {
+    case small, medium, large
+    var id: String { rawValue }
+    var size: CGSize {
+        switch self {
+        case .small: return CGSize(width: 250, height: 320)
+        case .medium: return CGSize(width: 440, height: 300)
+        case .large: return CGSize(width: 520, height: 430)
+        }
+    }
+    var title: String {
+        switch self {
+        case .small: return tr("Malá", "Small")
+        case .medium: return tr("Střední", "Medium")
+        case .large: return tr("Velká", "Large")
+        }
+    }
+    static let minSize = CGSize(width: 230, height: 200)
+    static let maxSize = CGSize(width: 760, height: 760)
+    static func clamp(_ s: CGSize) -> CGSize {
+        CGSize(width: min(max(s.width, minSize.width), maxSize.width).rounded(),
+               height: min(max(s.height, minSize.height), maxSize.height).rounded())
+    }
+    /// The preset the size is, if it is one.
+    static func matching(_ s: CGSize) -> DeskSize? { allCases.first { $0.size == s } }
+}
+
+/// How much of Mac memory the card has room for.
+enum DeskMemMode: Int { case full, chart, compact }
+
 /// The glass card on the desktop: the parts switched on in the settings (plan limits, Claude Code
-/// sessions, Mac memory), from the store's data. Right-click to switch parts or hide it.
+/// sessions, Mac memory), from the store's data, at the size the user chose. What doesn't fit is
+/// left out: sessions first down to three, then the memory details, then the rest of the sessions.
+/// From 400 pt wide the sessions get a column of their own.
 struct DesktopCard: View {
     @ObservedObject var store: UsageStore
+
     var body: some View {
+        let size = store.deskSize
         let parts = store.deskParts
-        VStack(alignment: .leading, spacing: 13) {
-            ForEach(Array(parts.enumerated()), id: \.element) { i, p in
-                if i > 0 { Divider().overlay(Color.white.opacity(0.2)) }
-                switch p {
-                case .limits: DeskLimits(store: store)
-                case .sessions: DeskSessions(store: store)
-                case .memory: DeskMemory(store: store)
+        let sessions = DeskSessions.ordered(store.sessions)
+        let wide = size.width >= 400 && parts.contains(.sessions) && (parts.contains(.limits) || parts.contains(.memory))
+        Group {
+            if wide {
+                HStack(alignment: .top, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if parts.contains(.limits) { DeskLimits(store: store) }
+                        if parts.contains(.memory) {
+                            if parts.contains(.limits) { DeskDivider() }
+                            ViewThatFits(in: .vertical) {
+                                DeskMemory(store: store, mode: .full)
+                                DeskMemory(store: store, mode: .chart)
+                                DeskMemory(store: store, mode: .compact)
+                                Color.clear.frame(height: 0)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    Rectangle().fill(Color.white.opacity(0.2)).frame(width: 0.5)
+                    ViewThatFits(in: .vertical) {
+                        ForEach(Array(stride(from: sessions.count, through: 0, by: -1)), id: \.self) { k in
+                            DeskSessions(list: sessions, shown: k)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    if parts.contains(.limits) { DeskLimits(store: store) }
+                    ViewThatFits(in: .vertical) {
+                        ForEach(Self.candidates(sessions: sessions.count, parts: parts), id: \.self) { c in
+                            DeskColumn(store: store, sessions: sessions, shown: c.shown, memory: c.memory, divider: parts.contains(.limits))
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         }
         .foregroundStyle(.white)
         .padding(16)
-        .frame(width: 250)
+        .frame(width: size.width, height: size.height)
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(alignment: .bottomTrailing) {
+            ZStack {
+                // three short diagonal strokes, like a window's resize corner
+                Path { p in
+                    for d in [4.0, 8, 12] { p.move(to: CGPoint(x: 15 - d, y: 15)); p.addLine(to: CGPoint(x: 15, y: 15 - d)) }
+                }
+                .stroke(Color.white.opacity(0.4), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+                ResizeGrip(size: size) { store.deskSize = DeskSize.clamp($0) }
+            }
+            .frame(width: 22, height: 22)
+                .help(tr("Táhni pro změnu velikosti", "Drag to resize"))
+        }
         .padding(10)
         .contextMenu {
             ForEach(DeskPart.allCases) { p in Toggle(p.title, isOn: store.deskShows(p)) }
@@ -1821,6 +1910,88 @@ struct DesktopCard: View {
             Button(tr("Skrýt kartu na ploše", "Hide desktop card")) { store.desktopCard = false }
         }
     }
+
+    struct Candidate: Hashable { let shown: Int; let memory: DeskMemMode? }
+
+    /// What a one-column card tries, best first: up to three sessions come before memory, then
+    /// memory with all its details, then more sessions.
+    static func candidates(sessions n: Int, parts: [DeskPart]) -> [Candidate] {
+        let s = parts.contains(.sessions), m = parts.contains(.memory)
+        guard s else {
+            return (m ? [DeskMemMode.full, .chart, .compact] : []).map { Candidate(shown: -1, memory: $0) } + [Candidate(shown: -1, memory: nil)]
+        }
+        guard m else { return stride(from: n, through: 0, by: -1).map { Candidate(shown: $0, memory: nil) } }
+        let few = min(n, 3)
+        return stride(from: n, through: few, by: -1).map { Candidate(shown: $0, memory: .full) }
+            + [Candidate(shown: few, memory: .chart), Candidate(shown: few, memory: .compact)]
+            + stride(from: few, through: 0, by: -1).map { Candidate(shown: $0, memory: nil) }
+    }
+}
+
+/// One column under the limits: some sessions, then memory in the given detail.
+struct DeskColumn: View {
+    @ObservedObject var store: UsageStore
+    let sessions: [SessionInfo]
+    let shown: Int              // -1: the sessions part is off
+    let memory: DeskMemMode?
+    let divider: Bool
+    var body: some View {
+        if shown >= 0 || memory != nil {
+            VStack(alignment: .leading, spacing: 12) {
+                if shown >= 0 {
+                    if divider { DeskDivider() }
+                    DeskSessions(list: sessions, shown: shown)
+                }
+                if let memory {
+                    if divider || shown >= 0 { DeskDivider() }
+                    DeskMemory(store: store, mode: memory)
+                }
+            }
+        } else {
+            Color.clear.frame(height: 0)
+        }
+    }
+}
+
+struct DeskDivider: View {
+    var body: some View { Rectangle().fill(Color.white.opacity(0.2)).frame(height: 0.5) }
+}
+
+/// The corner the card is resized by. An AppKit view, so a drag on it resizes instead of moving the
+/// window (the rest of the card moves it).
+struct ResizeGrip: NSViewRepresentable {
+    let size: CGSize
+    let onResize: (CGSize) -> Void
+
+    func makeNSView(context: Context) -> GripView { GripView() }
+    func updateNSView(_ v: GripView, context: Context) { v.current = size; v.onResize = onResize }
+
+    final class GripView: NSView {
+        var current = CGSize.zero
+        var onResize: ((CGSize) -> Void)?
+        private var start: (mouse: NSPoint, size: CGSize)?
+        private let cursor = NSCursor.frameResize(position: .bottomRight, directions: .all)
+
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        }
+        override func mouseEntered(with event: NSEvent) { cursor.push() }
+        override func mouseExited(with event: NSEvent) { if start == nil { NSCursor.pop() } }
+        override func mouseDown(with event: NSEvent) { start = (NSEvent.mouseLocation, current) }
+        override func mouseDragged(with event: NSEvent) {
+            guard let s = start else { return }
+            let m = NSEvent.mouseLocation   // screen points, y up: dragging down makes it taller
+            onResize?(CGSize(width: s.size.width + m.x - s.mouse.x, height: s.size.height - (m.y - s.mouse.y)))
+        }
+        override func mouseUp(with event: NSEvent) {
+            start = nil
+            if !bounds.contains(convert(event.locationInWindow, from: nil)) { NSCursor.pop() }
+        }
+    }
 }
 
 /// A part's title line: icon, name, and a small badge on the right.
@@ -1831,8 +2002,8 @@ struct DeskHeader: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(tint)
-            Text(title).font(.system(size: 13, weight: .bold))
-            Spacer()
+            Text(title).font(.system(size: 13, weight: .bold)).lineLimit(1)
+            Spacer(minLength: 4)
             if let badge {
                 Text(badge).font(.system(size: 10, weight: .semibold)).lineLimit(1)
                     .padding(.horizontal, 7).padding(.vertical, 2)
@@ -1851,7 +2022,7 @@ struct DeskLimits: View {
             DeskHeader(symbol: "sparkle", tint: usageColor(0), title: "Claude", badge: store.plan.nonEmpty)
             if rings.isEmpty {
                 Text(store.error ?? tr("Načítám…", "Loading…")).font(.system(size: 10.5)).opacity(0.7)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(3).fixedSize(horizontal: false, vertical: true)
             } else {
                 HStack(alignment: .top, spacing: 8) {
                     ForEach(rings) { DeskRing(item: $0, showForecast: store.error == nil) }
@@ -1893,20 +2064,25 @@ struct DeskRing: View {
                         .labelStyle(TightLabel())
                 }
             }
-            .lineLimit(1).minimumScaleFactor(0.8)
+            .lineLimit(1).minimumScaleFactor(0.75)
         }
         .frame(maxWidth: .infinity)
     }
 }
 
-/// Open Claude Code sessions: working ones first, each with its context fill; a full context stands out.
+/// Open Claude Code sessions, the first `shown` of them; the rest as "+N more".
 struct DeskSessions: View {
-    @ObservedObject var store: UsageStore
-    static let maxRows = 5
-    var body: some View {
-        let list = store.sessions.enumerated()
+    let list: [SessionInfo]
+    let shown: Int
+
+    /// Working sessions first, then the waiting ones, each in the scanner's order.
+    static func ordered(_ s: [SessionInfo]) -> [SessionInfo] {
+        s.enumerated()
             .sorted { ($0.element.status == "idle" ? 1 : 0, $0.offset) < ($1.element.status == "idle" ? 1 : 0, $1.offset) }
             .map(\.element)
+    }
+
+    var body: some View {
         let busy = list.filter { $0.status != "idle" }.count
         VStack(alignment: .leading, spacing: 9) {
             DeskHeader(symbol: "terminal.fill", tint: Color(red: 0.35, green: 0.9, blue: 0.5), title: "Sessions",
@@ -1915,9 +2091,9 @@ struct DeskSessions: View {
             if list.isEmpty {
                 Text(tr("Žádná otevřená session", "No open sessions")).font(.system(size: 10.5)).opacity(0.6)
             }
-            ForEach(list.prefix(Self.maxRows)) { DeskSessionRow(s: $0) }
-            if list.count > Self.maxRows {
-                Text(tr("+ \(list.count - Self.maxRows) dalších v panelu", "+ \(list.count - Self.maxRows) more in the panel"))
+            ForEach(list.prefix(shown)) { DeskSessionRow(s: $0) }
+            if list.count > shown {
+                Text(tr("+ \(list.count - shown) dalších v panelu", "+ \(list.count - shown) more in the panel"))
                     .font(.system(size: 9.5)).opacity(0.5)
             }
         }
@@ -1940,10 +2116,11 @@ struct DeskSessionRow: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 StatusDot(status: s.status)
-                Text(s.name).font(.system(size: 11.5, weight: .semibold)).lineLimit(1)
+                Text(s.name).font(.system(size: 11.5, weight: .semibold)).lineLimit(1).layoutPriority(1)
                 Spacer(minLength: 4)
                 if hot {
-                    Text("\(Int(s.contextPercent)) %").font(.system(size: 10, weight: .bold, design: .rounded)).foregroundStyle(warn)
+                    Text("\(Int(s.contextPercent)) %").font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundStyle(warn).fixedSize()
                 }
                 Text(statusText).font(.system(size: 9.5)).opacity(0.6).lineLimit(1)
             }
@@ -1958,37 +2135,38 @@ struct DeskSessionRow: View {
     }
 }
 
-/// Mac memory, as the memory-only card showed it: used / total, pressure, swap, history, top apps.
+/// Mac memory: used / total, pressure and swap; with room, the history and the top apps.
 struct DeskMemory: View {
     @ObservedObject var store: UsageStore
+    var mode = DeskMemMode.full
     var body: some View {
         let m = store.mem
         let pc: Color = m.pressure >= 4 ? Color(red: 1, green: 0.38, blue: 0.35)
                       : m.pressure >= 2 ? Color(red: 1, green: 0.72, blue: 0.3) : Color(red: 0.35, green: 0.85, blue: 0.5)
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: mode == .compact ? 6 : 9) {
             DeskHeader(symbol: "memorychip", tint: pc, title: tr("Paměť", "Memory"), badge: m.pressureText, badgeTint: pc)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(String(format: "%.1f", Double(m.used) / 1_073_741_824))
-                    .font(.system(size: 26, weight: .semibold, design: .rounded))
-                Text("/ \(Int((Double(m.total) / 1_073_741_824).rounded())) GB").font(.system(size: 12)).opacity(0.6)
-                Spacer()
-                VStack(alignment: .trailing, spacing: 0) {
-                    Text(gb(m.swap)).font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .foregroundStyle(m.swap > 4_000_000_000 ? Color.orange : Color.white)
-                    Text("swap").font(.system(size: 9.5)).opacity(0.6)
-                }
+                    .font(.system(size: mode == .compact ? 18 : 24, weight: .semibold, design: .rounded))
+                Text("/ \(Int((Double(m.total) / 1_073_741_824).rounded())) GB").font(.system(size: 11)).opacity(0.6)
+                Spacer(minLength: 4)
+                Text(gb(m.swap)).font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(m.swap > 4_000_000_000 ? Color.orange : Color.white)
+                Text("swap").font(.system(size: 9.5)).opacity(0.6)
             }
-            MemSparkline(values: store.memHistory)
-            VStack(spacing: 4) {
-                ForEach(m.apps.prefix(4)) { a in
-                    HStack {
-                        Text(a.id).font(.system(size: 10.5)).lineLimit(1)
-                            .foregroundStyle(a.isClaudeCode ? usageColor(0) : Color.white)
-                        Spacer()
-                        Text(gb(a.bytes)).font(.system(size: 10.5, weight: .medium, design: .rounded))
+            if mode != .compact { MemSparkline(values: store.memHistory) }
+            if mode == .full {
+                VStack(spacing: 4) {
+                    ForEach(m.apps.prefix(3)) { a in
+                        HStack {
+                            Text(a.id).font(.system(size: 10.5)).lineLimit(1)
+                                .foregroundStyle(a.isClaudeCode ? usageColor(0) : Color.white)
+                            Spacer()
+                            Text(gb(a.bytes)).font(.system(size: 10.5, weight: .medium, design: .rounded))
+                        }
                     }
-                }
-            }.opacity(0.9)
+                }.opacity(0.9)
+            }
         }
     }
 }
@@ -3123,9 +3301,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         guard store.desktopCard, !store.deskParts.isEmpty else { cardWindow?.orderOut(nil); return }
         if cardWindow == nil {
             let host = NSHostingView(rootView: DesktopCard(store: store))
-            // only syncDesktopCard sizes the window, keeping its top-left corner: left to itself the
-            // hosting view resizes it from the bottom, also while hidden, and the card creeps up
-            host.sizingOptions = [.intrinsicContentSize]
+            // the card has the size the user chose and only syncDesktopCard sizes the window, keeping
+            // its top-left corner: left to itself the hosting view resizes it from the bottom
+            host.sizingOptions = []
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 270, height: 260), styleMask: [.borderless], backing: .buffered, defer: false)
             w.contentView = host
             w.isOpaque = false
@@ -3141,10 +3319,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
             cardWindow = w; cardHost = host
         }
-        guard let w = cardWindow, let host = cardHost else { return }
-        host.layoutSubtreeIfNeeded()
-        let size = host.fittingSize
-        if size.width > 0, size.height > 0, size != w.frame.size {
+        guard let w = cardWindow else { return }
+        // the card's size plus the 10 pt margin around its glass
+        let size = CGSize(width: store.deskSize.width + 20, height: store.deskSize.height + 20)
+        if size != w.frame.size {
             let top = NSPoint(x: w.frame.minX, y: w.frame.maxY)
             w.setContentSize(size); w.setFrameTopLeftPoint(top)
         }
