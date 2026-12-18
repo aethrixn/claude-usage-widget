@@ -2,6 +2,16 @@
 
 The version lives in `appVersion` at the top of `ClaudeUsageWidget.swift`; `build.sh` copies it into the app. Releases are tagged `vX.Y.Z` on GitHub, and the widget checks once a day whether a newer one is out.
 
+## 1.4.0 — 2026-12-18
+
+### New
+- **Handoffs.** When a session's context fills up and a handoff skill is installed (a skill folder whose name contains `handoff`, e.g. `session-handoff`), the session row, the tip and the notification recommend handing off, with a button that copies the command. Without one the advice stays `/compact` or a new session.
+- **Linked sessions.** Handoffs in `.claude/handoffs/` are linked to the session that wrote them and the one that picked them up: the rows say *Continues “…”* and *Handed off to “…”*.
+- **Start the next session from a handoff.** A session with a fresh handoff shows *Handoff ready*: *New session* opens Terminal or iTerm in its folder running `claude` with a prompt to continue; in the Claude app, *Copy the prompt*. A new notification kind, *Handoff ready*, says when a handoff is written.
+- **Notification buttons.** Context warnings have a button that copies the recommended command (`/session-handoff`, or `/compact` without a handoff skill) and *Show the session*; clicking a session notification opens the panel on that session.
+- The two context warnings can be set in Settings → Notifications (first 40–80 %, second 60–95 %); they also drive the tip and the bar colours.
+- A small icon after a session's name tells sessions in the Claude app from those in a terminal.
+
 ## 1.3.1 — 2026-12-18
 
 ### Fixed
