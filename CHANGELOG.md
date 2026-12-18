@@ -7,6 +7,15 @@ The version lives in `appVersion` at the top of `ClaudeUsageWidget.swift`; `buil
 ### New
 - **A ready-built app to download**: from the next release on, each GitHub release has `ClaudeUsage-<version>.zip` and its `.sha256`, built from the tagged source by a GitHub Actions workflow, so installing no longer needs the Xcode Command Line Tools. The README explains the one-time macOS step for an app that is signed but not notarized (System Settings → Privacy & Security → *Open Anyway*). Building from source and the install skill work as before.
 
+## 1.3.1 — 2026-12-18
+
+### Fixed
+- A session's context warning came only once per session: after `/compact` (or auto-compact) shrank the context and it filled up again, no second warning came. It now warns again.
+- The tip and the context bar's colours switched at 70 and 85 %, the notification at 80 and 90 %, so the panel could warn about a session the widget never notified about. All three now use the same two thresholds, 70 and 85 %.
+
+### Changed
+- The context window comes from `autoCompactWindow` in `~/.claude/settings.json` (`modelSettings`) when it is set for the model, so the percentages match what Claude Code compacts at. Otherwise it is 1M as before (200k for Haiku).
+
 ## 1.3.0 — 2026-12-13
 
 ### New
