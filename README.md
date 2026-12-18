@@ -252,6 +252,7 @@ Without a handoff skill the widget recommends `/compact` or a new session instea
 | `.claude/skills/install-widget/SKILL.md` | Install instructions for Claude and other AI assistants |
 | `.github/workflows/build.yml` | CI on every pull request: build, `--version`, `--dump`, demo, `install.sh`, skill and a check for personal paths on macOS 26, then `--version`, `--dump` and demo of the same build on macOS 15 |
 | `.github/workflows/release.yml` | On a release: builds the app (macOS 15+, Apple silicon) and attaches `ClaudeUsage-<version>.zip` and its `.sha256` |
+| `.github/workflows/retry-on-missing-runner.yml` | Re-runs a Build or Release run (up to 3 times) when GitHub had no macOS runner for it, so a busy runner pool doesn't fail a build |
 | `CHANGELOG.md` | What changed in each version |
 
 `@State` doesn't compile without Xcode (the macro plugin is missing), so UI state lives in `UsageStore`.
@@ -268,7 +269,7 @@ The panel tells you when a new version is out (checked once a day). Installed fr
 
 > Update the Claude usage widget from https://github.com/jandolecekk/claude-usage-widget by following `.claude/skills/install-widget/SKILL.md` in that repository.
 
-See [CHANGELOG.md](CHANGELOG.md) for what changed. Releasing a version: bump `appVersion` in `ClaudeUsageWidget.swift`, add it to the changelog, then tag `vX.Y.Z` and publish a GitHub release. The [release workflow](.github/workflows/release.yml) checks that the tag matches `appVersion` and attaches the zip; pushing just the tag creates a draft release with the zip, ready for its notes.
+See [CHANGELOG.md](CHANGELOG.md) for what changed. Releasing a version: bump `appVersion` in `ClaudeUsageWidget.swift`, add it to the changelog, then tag `vX.Y.Z` and publish a GitHub release. The [release workflow](.github/workflows/release.yml) checks that the tag matches `appVersion` and attaches the zip.
 
 ## License
 
