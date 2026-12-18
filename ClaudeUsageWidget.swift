@@ -2729,7 +2729,7 @@ struct SessionRow: View {
                         Button(tr("Otevřít složku", "Open folder")) { NSWorkspace.shared.open(URL(fileURLWithPath: s.cwd)) }
                         Button(tr("Otevřít v \(store.terminalName)", "Open in \(store.terminalName)")) { store.openTerminal(at: s.cwd) }
                             .help(tr("Nové okno terminálu ve složce session", "A new terminal window in the session's folder"))
-                        Text("PID \(s.pid)").opacity(0.45)
+                        Text(verbatim: "PID \(s.pid)").opacity(0.45)
                     }
                     .font(.system(size: 9.5)).buttonStyle(.plain).foregroundStyle(usageColor(0))
                 }
