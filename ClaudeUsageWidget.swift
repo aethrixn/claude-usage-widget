@@ -632,6 +632,8 @@ final class UsageStore: ObservableObject {
     @Published var sessions: [SessionInfo] = []
     @Published var sessionsOpen = false
     @Published var openSessions = Set<String>()
+    /// What a copy button just put on the clipboard (it shows "Copied" for a moment).
+    @Published var justCopied: String?
 
     private var timer: Timer?
     private var fastTimer: Timer?
@@ -970,6 +972,8 @@ final class UsageStore: ObservableObject {
             var x = SessionInfo(id: id, pid: Int32(40_000 + abs(id.hashValue % 9_000)), name: name, folder: folder, cwd: "~/code/" + folder, status: status, kind: "",
                                 startedAt: now.addingTimeInterval(-up * 60), updatedAt: now.addingTimeInterval(-idle * 60), subagents: subs)
             x.context = ContextInfo(tokens: ctx, limit: 1_000_000, model: "claude-opus-5-5", cacheTTL: 3600)
+            x.entrypoint = id == "d4" ? "claude-desktop" : "cli"
+            x.handoffCommand = "/session-handoff"
             local.perSession[id] = tok
             return x
         }
@@ -977,7 +981,7 @@ final class UsageStore: ObservableObject {
             ses("d1", "Checkout redesign", "storefront", "busy", up: 48, idle: 0, ctx: 412_000, tok: 31_400_000,
                 subs: [sub("Audit payment form states", "Sonnet 5.5", mins: 6, running: true, tok: 820_000, tools: 23)]),
             ses("d2", "Fix flaky e2e tests", "storefront", "shell", up: 22, idle: 0, ctx: 168_000, tok: 9_800_000),
-            ses("d3", "API rate limiter", "gateway", "idle", up: 95, idle: 4, ctx: 286_000, tok: 21_700_000),
+            ses("d3", "API rate limiter", "gateway", "idle", up: 95, idle: 4, ctx: 744_000, tok: 21_700_000),
             ses("d4", "Release notes 2.4", "docs", "idle", up: 130, idle: 74, ctx: 92_000, tok: 3_100_000)]
         openSessions = ["d1"]
         sessionsOpen = true
@@ -2007,6 +2011,10 @@ struct SessionRow: View {
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 5) {
                             Text(s.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                            if !s.entrypoint.isEmpty {
+                                Image(systemName: s.isDesktop ? "macwindow" : "terminal").font(.system(size: 8.5)).opacity(0.45)
+                                    .help(s.isDesktop ? tr("V aplikaci Claude", "In the Claude app") : tr("V terminálu (CLI)", "In a terminal (CLI)"))
+                            }
                             if s.kind == "bg" {
                                 Text("BG").font(.system(size: 8, weight: .bold))
                                     .padding(.horizontal, 4).padding(.vertical, 1)
@@ -2032,6 +2040,22 @@ struct SessionRow: View {
             if s.context.limit > 0 {
                 ContextBar(s: s).padding(.leading, 15)
             }
+            if s.contextLevel >= 1 {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: s.handoffCommand != nil ? "arrow.right.doc.on.clipboard" : "rectangle.stack.badge.minus")
+                    Text(s.handoffCommand != nil
+                         ? (s.contextLevel >= 2 ? tr("Čas předat práci nové session", "Time to hand off to a new session")
+                                                : tr("Po tomhle kroku předej práci", "Hand off after this step"))
+                         : (s.contextLevel >= 2 ? tr("Blíží se auto-compact", "Auto-compact is close")
+                                                : tr("Na nový úkol nová session", "New task, new session")))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    CopyButton(text: s.handoffCommand ?? "/compact", store: store)
+                }
+                .font(.system(size: 9.5))
+                .foregroundStyle(s.contextLevel >= 2 ? Color(red: 1, green: 0.45, blue: 0.4) : Color(red: 1, green: 0.72, blue: 0.3))
+                .padding(.leading, 15)
+            }
 
             if open {
                 VStack(alignment: .leading, spacing: 7) {
@@ -2055,6 +2079,32 @@ struct SessionRow: View {
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
+    }
+}
+
+/// A small button that copies `text` and says so for a moment.
+/// (@State needs SwiftUI's macro plugin, which the Command Line Tools lack, so the store remembers it.)
+struct CopyButton: View {
+    let text: String
+    var label: String?
+    @ObservedObject var store: UsageStore
+    var copied: Bool { store.justCopied == text }
+    var body: some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            withAnimation(.snappy) { store.justCopied = text }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                if store.justCopied == text { withAnimation(.snappy) { store.justCopied = nil } }
+            }
+        } label: {
+            Label(copied ? tr("Zkopírováno", "Copied") : (label ?? text), systemImage: copied ? "checkmark" : "doc.on.doc")
+                .labelStyle(.titleAndIcon).fontWeight(.semibold).lineLimit(1)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(Color.primary.opacity(0.09), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(tr("Zkopírovat do schránky a vložit do session", "Copy to the clipboard and paste it into the session"))
     }
 }
 
