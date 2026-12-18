@@ -274,6 +274,16 @@ The panel tells you when a new version is out (checked once a day). Installed fr
 
 See [CHANGELOG.md](CHANGELOG.md) for what changed. Releasing a version: bump `appVersion` in `ClaudeUsageWidget.swift`, add it to the changelog, then tag `vX.Y.Z` and publish a GitHub release. The [release workflow](.github/workflows/release.yml) checks that the tag matches `appVersion` and attaches the zip.
 
+## Roadmap
+
+What's planned and where help is welcome lives in the [issues](https://github.com/jandolecekk/claude-usage-widget/issues):
+
+- [Planned features](https://github.com/jandolecekk/claude-usage-widget/issues?q=is%3Aissue+is%3Aopen+label%3Aroadmap): what's coming next.
+- [Translations](https://github.com/jandolecekk/claude-usage-widget/issues?q=is%3Aissue+is%3Aopen+label%3Atranslation): new languages and fixes to the current ones ([how to add a language](Localizations/README.md)).
+- [Good first issues](https://github.com/jandolecekk/claude-usage-widget/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22): small things to start with.
+
+What's already done is in the [CHANGELOG](CHANGELOG.md) and the [releases](https://github.com/jandolecekk/claude-usage-widget/releases). Found a bug or have an idea? [Open an issue](https://github.com/jandolecekk/claude-usage-widget/issues/new/choose).
+
 ## License
 
 [MIT](LICENSE)
