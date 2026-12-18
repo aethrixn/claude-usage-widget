@@ -31,7 +31,7 @@ It checks macOS and Swift, builds, quits any running copy of the widget (also on
 
 | Output | What to do |
 |---|---|
-| `macOS 26 (Tahoe) or newer is needed` | Stop. Tell the user the widget needs macOS 26; nothing was installed. |
+| `macOS 15 (Sequoia) or newer is needed` | Stop. Tell the user the widget needs macOS 15 or newer; nothing was installed. |
 | `The Swift toolchain is missing` | Ask the user to run `xcode-select --install` and finish the dialog it opens (you can't click it for them), then run `./install.sh` again. If they'd rather not install the tools, point them to the zip on https://github.com/jandolecekk/claude-usage-widget/releases/latest and the README's *Download the app* steps (Apple silicon only; macOS asks once to allow it in Privacy & Security). |
 | `Build failed` | Run `./build.sh` to see the compiler error and report it; don't edit the source to make it build. |
 | The widget runs but its panel doesn't open, or it stops responding | Read its log with `tail -80 ~/Library/Logs/ClaudeUsage/widget.log` and report what it says (stalls, a stuck panel, a panel that did not appear, fetch errors, screen changes). Versions before 1.2.0 log only to the unified log: `/usr/bin/log show --last 2h --info --predicate 'subsystem == "com.jandolecek.claude-usage"'`, which may fail with "Operation not permitted". Restart it with `pkill -f ClaudeUsage.app/Contents/MacOS/ClaudeUsage && open ~/Applications/ClaudeUsage.app`. |
@@ -53,6 +53,18 @@ Then tell the user, briefly:
 - the language follows the system (CZ / EN button in the panel);
 - a glass card on the desktop shows the limits, sessions and memory: drag it anywhere, drag its bottom-right corner to resize it, right-click it for a size preset, to switch parts or to hide it (settings → *Desktop card*);
 - the gear in the panel header opens the settings: what the menu bar shows (session %, weekly %, both or just the icon), the panel's sections (drag into any order, switch off), which notifications to get (with quiet hours and a test button) and the terminal for *Open in Terminal*.
+
+## Claude Code status line (only when the user asks)
+
+The widget can also feed Claude Code's status line (`--statusline`: model, context fill, session and weekly limits). Don't offer it during an install and don't change any settings unasked; set it up only when the user asks for it.
+
+1. Read `~/.claude/settings.json`. If it already has a `statusLine`, show it and ask before replacing it.
+2. Add (or replace) only this key, keeping everything else in the file as it is:
+   ```json
+   "statusLine": { "type": "command", "command": "~/Applications/ClaudeUsage.app/Contents/MacOS/ClaudeUsage --statusline" }
+   ```
+3. Check it: `echo '{"model":{"display_name":"Opus 5.5"},"context_window":{"used_percentage":42}}' | ~/Applications/ClaudeUsage.app/Contents/MacOS/ClaudeUsage --statusline --no-color` prints a line like `Opus 5.5 · ctx 42% · 5h 27% · week 38%`. `limits ? (start ClaudeUsage)` means the widget isn't running or hasn't fetched yet (version 1.8.0 or newer writes the cache the line reads).
+4. Tell the user it shows after their next message, and that it reads the running widget's cache, so the widget has to keep running.
 
 ## Update and uninstall
 

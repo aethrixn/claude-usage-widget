@@ -8,7 +8,7 @@ import os
 import UniformTypeIdentifiers
 
 /// The released version (also written into Info.plist by build.sh) and where releases live.
-let appVersion = "1.5.2"
+let appVersion = "1.8.0"
 let repoSlug = "jandolecekk/claude-usage-widget"
 
 /// Diagnostics: panel open/close, shortcut, limit fetches and main-thread stalls. Never tokens, never session names.
@@ -1318,6 +1318,7 @@ final class UsageStore: ObservableObject {
                 case .success(let r):
                     diag.notice("limits: \(r.limits.map { "\($0.kind) \(Int($0.percent))%" }.joined(separator: ", "))")
                     LimitHistory.record(r.limits)
+                    LimitsCache.write(r.limits, plan: r.plan)   // for --statusline
                     self.limits = r.limits; self.plan = r.plan
                     self.updated = Date(); self.error = nil; self.needsLogin = false
                     self.limitAlerts()
@@ -1830,27 +1831,209 @@ enum LimitHistory {
     }
 }
 
+/// The last fetched plan limits in ~/Library/Application Support/ClaudeUsage/limits.json, written by the
+/// running widget after each successful fetch, so `--statusline` (run by Claude Code after every message)
+/// shows them without its own API call. Percents, reset times and forecasts only: no token, no account.
+enum LimitsCache {
+    struct Limit: Codable {
+        let kind: String
+        let model: String?
+        let percent: Double
+        let resetsAt: Date?
+        /// When it runs out at the current pace; nil when it lasts until the reset or there is no forecast yet.
+        let runsOutAt: Date?
+    }
+    struct File: Codable {
+        var format = 1
+        let fetchedAt: Date
+        let plan: String
+        let limits: [Limit]
+    }
+
+    static let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("ClaudeUsage/limits.json")
+
+    static func write(_ items: [LimitItem], plan: String, at now: Date = Date()) {
+        let limits = items.map { l -> Limit in
+            let hit = limitHit(l, now: now)
+            return Limit(kind: l.kind, model: l.model, percent: l.percent, resetsAt: l.resetsAt,
+                         runsOutAt: hit == .distantFuture ? nil : hit)
+        }
+        let enc = JSONEncoder(); enc.dateEncodingStrategy = .secondsSince1970; enc.outputFormatting = .sortedKeys
+        guard let d = try? enc.encode(File(fetchedAt: now, plan: plan, limits: limits)) else { return }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? d.write(to: url, options: .atomic)
+    }
+
+    static func read(from url: URL = url) -> File? {
+        guard let d = try? Data(contentsOf: url) else { return nil }
+        let dec = JSONDecoder(); dec.dateDecodingStrategy = .secondsSince1970
+        return try? dec.decode(File.self, from: d)
+    }
+}
+
 func windowLength(_ l: LimitItem) -> TimeInterval { l.kind == "session" ? 5 * 3600 : 7 * 86400 }
+
+/// `--statusline`: one line for Claude Code's `statusLine` command. Claude Code pipes a JSON object
+/// (model, session, transcript, context window) on stdin; the plan limits come from `LimitsCache`,
+/// which the running widget writes. No network, no Keychain, no log scan: it runs after every message.
+enum StatusLine {
+    struct Input {
+        var model: String?          // display name, e.g. "Opus 5.5"
+        var contextPercent: Double?
+        var cwd: String?
+        var transcript: String?
+    }
+
+    /// Older than this, the cached limits show dim with their age (the widget fetches every 5 minutes).
+    static let staleAfter: TimeInterval = 15 * 60
+
+    static func parse(_ data: Data) -> Input {
+        guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return Input() }
+        var i = Input()
+        let model = o["model"] as? [String: Any]
+        i.model = (model?["display_name"] as? String) ?? (model?["id"] as? String).map(prettyModel)
+        // "Opus 5.5 (1M context)" → "Opus 5.5": the context column says how full it is
+        if let m = i.model, let r = m.range(of: " (") { i.model = String(m[..<r.lowerBound]) }
+        i.cwd = (o["workspace"] as? [String: Any])?["current_dir"] as? String ?? o["cwd"] as? String
+        i.transcript = o["transcript_path"] as? String
+        if let cw = o["context_window"] as? [String: Any] {
+            if let p = (cw["used_percentage"] as? NSNumber)?.doubleValue {
+                i.contextPercent = p
+            } else if let u = cw["current_usage"] as? [String: Any], let size = (cw["context_window_size"] as? NSNumber)?.doubleValue, size > 0 {
+                // the last request's input; total_input_tokens is the whole session's sum, not the context
+                let used = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
+                    .reduce(0.0) { $0 + ((u[$1] as? NSNumber)?.doubleValue ?? 0) }
+                i.contextPercent = used / size * 100
+            }
+        }
+        return i
+    }
+
+    enum Tone { case plain, dim, context, warn, alert, limit }
+
+    /// Pure, so it can be tested: the line for this input and cache at `now`.
+    static func render(_ input: Input, cache: LimitsCache.File?, handoff: String?, now: Date = Date(), color: Bool = true) -> String {
+        func paint(_ s: String, _ t: Tone) -> String {
+            guard color else { return s }
+            let code: String
+            switch t {
+            case .plain: return s
+            case .dim: code = "2"
+            case .context: code = "38;2;102;191;255"     // the widget's context bar blue
+            case .limit: code = "38;2;217;120;87"        // Claude terracotta, like the rings below 70 %
+            case .warn: code = "38;2;255;184;77"
+            case .alert: code = "38;2;255;97;89"
+            }
+            return "\u{1B}[\(code)m\(s)\u{1B}[0m"
+        }
+        var parts: [String] = []
+        if let m = input.model, !m.isEmpty { parts.append(m) }
+
+        if let p = input.contextPercent {
+            let level = p >= ContextWarn.second ? 2 : p >= ContextWarn.first ? 1 : 0
+            var s = paint("ctx \(Int(p.rounded()))%", level == 2 ? .alert : level == 1 ? .warn : .context)
+            if level >= 1, let cmd = handoff { s += " " + paint("→ \(cmd)", level == 2 ? .alert : .warn) }
+            else if level == 2 { s += " " + paint("→ /compact", .alert) }
+            parts.append(s)
+        }
+
+        let f = DateFormatter(); f.locale = Locale(identifier: Lang.english ? "en_US" : "cs_CZ")
+        guard let cache else {
+            parts.append(paint(tr("limity ? (spusť ClaudeUsage)", "limits ? (start ClaudeUsage)"), .dim))
+            return parts.joined(separator: " · ")
+        }
+        let age = now.timeIntervalSince(cache.fetchedAt)
+        let stale = age > staleAfter
+        func limit(_ name: String, _ l: LimitsCache.Limit?) -> String {
+            // a window that has reset since the fetch: the cached percent no longer says anything
+            guard let l, (l.resetsAt ?? .distantFuture) > now else { return paint("\(name) ?", .dim) }
+            let text = "\(name) \(Int(l.percent.rounded()))%"
+            if stale { return paint(text, .dim) }
+            var s = paint(text, l.percent >= 90 ? .alert : l.percent >= 70 ? .warn : .limit)
+            if let hit = l.runsOutAt, hit > now, hit < (l.resetsAt ?? .distantFuture) {
+                f.dateFormat = l.kind == "session" ? "H:mm" : "EEE H:mm"
+                s += " " + paint(tr("↘ dojde ", "↘ runs out ") + f.string(from: hit), .warn)
+            }
+            return s
+        }
+        parts.append(limit("5h", cache.limits.first { $0.kind == "session" }))
+        parts.append(limit(tr("týden", "week"), cache.limits.first { $0.kind == "weekly_all" }))
+        // per-model weekly limits only when they matter
+        for l in cache.limits where l.kind != "session" && l.kind != "weekly_all" && l.percent >= 70 {
+            parts.append(limit(tr("týden ", "week ") + (l.model ?? l.kind), l))
+        }
+        if stale { parts.append(paint(tr("před \(duration(age))", "\(duration(age)) old"), .dim)) }
+        return parts.joined(separator: " · ")
+    }
+
+    static func run(arguments: [String]) {
+        var input = Input()
+        if isatty(STDIN_FILENO) == 0 { input = parse(FileHandle.standardInput.readDataToEndOfFile()) }
+        // no context from Claude Code (older versions, before the first reply): the transcript's last request
+        if input.contextPercent == nil, let t = input.transcript, !t.isEmpty {
+            let c = SessionScanner.context(of: URL(fileURLWithPath: t))
+            if c.limit > 0, c.tokens > 0 {
+                input.contextPercent = Double(c.tokens) / Double(c.limit) * 100
+                if input.model == nil, !c.model.isEmpty { input.model = c.model }
+            }
+        }
+        let color = !arguments.contains("--no-color") && ProcessInfo.processInfo.environment["NO_COLOR"] == nil
+        let handoff = (input.contextPercent ?? 0) >= ContextWarn.first ? HandoffSupport.command(cwd: input.cwd ?? NSHomeDirectory()) : nil
+        // CLAUDE_USAGE_LIMITS_FILE: read another cache file (tests), never written
+        let file = ProcessInfo.processInfo.environment["CLAUDE_USAGE_LIMITS_FILE"].map { URL(fileURLWithPath: $0) } ?? LimitsCache.url
+        print(render(input, cache: LimitsCache.read(from: file), handoff: handoff, color: color))
+    }
+}
 
 /// When the limit runs out at the current pace (.distantFuture = lasts until the reset, nil = not enough
 /// data yet). Session: the average since the window started. Weekly limits: the pace of the last 24 h
 /// from the stored history (once it covers 6 h), else the average since the week started.
 func limitHit(_ item: LimitItem, now: Date = Date()) -> Date? {
-    guard let reset = item.resetsAt, item.percent >= 1 else { return nil }
-    let elapsed = now.timeIntervalSince(reset.addingTimeInterval(-windowLength(item)))
-    var rate: Double?   // percent per second
+    guard let reset = item.resetsAt, item.percent >= 1, let r = limitPace(item, now: now) else { return nil }
+    guard r > 0 else { return .distantFuture }
+    let hitAt = now.addingTimeInterval((100 - item.percent) / r)
+    return hitAt >= reset ? .distantFuture : hitAt
+}
+
+/// The current pace in percent per second, as limitHit uses it (nil = not enough data yet).
+func limitPace(_ item: LimitItem, now: Date = Date()) -> Double? {
+    guard let reset = item.resetsAt else { return nil }
     if item.kind != "session",
        let first = LimitHistory.window(item).first(where: { $0.t >= now.addingTimeInterval(-86400) }),
        now.timeIntervalSince(first.t) >= 6 * 3600 {
-        rate = max(0, item.percent - first.p) / now.timeIntervalSince(first.t)
+        return max(0, item.percent - first.p) / now.timeIntervalSince(first.t)
     }
-    if rate == nil {
-        guard elapsed > (item.kind == "session" ? 600 : 6 * 3600) else { return nil }
-        rate = item.percent / elapsed
+    let elapsed = now.timeIntervalSince(reset.addingTimeInterval(-windowLength(item)))
+    guard elapsed > (item.kind == "session" ? 600 : 6 * 3600) else { return nil }
+    return item.percent / elapsed
+}
+
+/// How much of a weekly limit you can use a day so it lasts until the reset: what is left divided by
+/// the days left (fractional). With less than a day left, just what is left for the rest of the window.
+/// `over`: the current pace (the last 24 h, as the forecast) uses more than that.
+struct DailyBudget {
+    let perDay: Double      // percent a day; with under a day left, the same as `left`
+    let left: Double        // percent left until the reset
+    let lastDay: Bool       // under a day to the reset
+    let over: Bool
+
+    /// "≈ 13 % denně do resetu" / "≈ 13% a day to last"; `short` drops the tail (desktop card).
+    func text(short: Bool = false) -> String {
+        if lastDay { return short ? tr("zbývá \(Int(left)) %", "\(Int(left))% left") : tr("zbývá \(Int(left)) % do resetu", "\(Int(left))% left until reset") }
+        let n = perDay < 0.5 ? "< 1" : "≈ \(Int(perDay.rounded()))"
+        return short ? tr("\(n) % denně", "\(n)% a day") : tr("\(n) % denně do resetu", "\(n)% a day to last")
     }
-    guard let r = rate, r > 0 else { return .distantFuture }
-    let hitAt = now.addingTimeInterval((100 - item.percent) / r)
-    return hitAt >= reset ? .distantFuture : hitAt
+}
+
+func dailyBudget(_ item: LimitItem, now: Date = Date()) -> DailyBudget? {
+    guard item.kind != "session", item.percent < 100, let reset = item.resetsAt, reset > now else { return nil }
+    let left = 100 - item.percent
+    let days = reset.timeIntervalSince(now) / 86400
+    let perDay = days < 1 ? left : left / days
+    // the pace over the days left against what is left (the same as "runs out before the reset")
+    let over = limitPace(item, now: now).map { $0 * reset.timeIntervalSince(now) > left } ?? false
+    return DailyBudget(perDay: perDay, left: left, lastDay: days < 1, over: over)
 }
 
 /// One line under a ring or bar: whether this limit lasts until its reset at the current pace.
@@ -1908,13 +2091,15 @@ struct Ring: View {
                         .foregroundStyle(short ? AnyShapeStyle(usageColor(90)) : AnyShapeStyle(.primary.opacity(0.6)))
                         .labelStyle(TightLabel())
                 }
+                if showForecast, let b = dailyBudget(item) { BudgetLine(budget: b, size: 10.5, muted: .primary.opacity(0.6)) }
             }
         }
         .frame(maxWidth: .infinity)
         // VoiceOver: one element, "Session (5 h): 27 %, resets in 3 h 23 min, lasts at this pace"
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.label)
-        .accessibilityValue(["\(Int(item.percent)) %", resetText(item.resetsAt), showForecast ? shortForecast(item)?.0 : nil]
+        .accessibilityValue(["\(Int(item.percent)) %", resetText(item.resetsAt), showForecast ? shortForecast(item)?.0 : nil,
+                             showForecast ? dailyBudget(item)?.text() : nil]
             .compactMap { $0?.nonEmpty }.joined(separator: ", "))
     }
 }
@@ -2005,6 +2190,25 @@ struct TightLabel: LabelStyle {
     }
 }
 
+/// The daily budget of a weekly limit: muted, or in the warning color when the last 24 h used more.
+struct BudgetLine: View {
+    let budget: DailyBudget
+    let size: CGFloat
+    let muted: Color
+    var short = false
+    var body: some View {
+        Label(budget.text(short: short), systemImage: "calendar")
+            .font(.system(size: size, weight: budget.over ? .semibold : .regular))
+            .foregroundStyle(budget.over ? usageColor(70) : muted)
+            .labelStyle(TightLabel())
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .help(budget.over ? tr("Za posledních 24 h padlo víc, než kolik denně vychází do resetu.",
+                                   "The last 24 h used more than this a day; at that pace the limit runs out before the reset.")
+                              : tr("Kolik limitu můžeš denně využít, aby vydržel do resetu.",
+                                   "How much of the limit you can use a day so it lasts until the reset."))
+    }
+}
+
 struct Bar: View {
     let item: LimitItem
     var showForecast = true
@@ -2013,10 +2217,12 @@ struct Bar: View {
             HStack {
                 Text(item.label).font(.system(size: 11.5, weight: .medium))
                 Spacer()
-                // bars only speak up when the limit runs out early
+                // the forecast only when the limit runs out early; otherwise the daily budget
                 if showForecast, let (text, short) = shortForecast(item), short {
                     Label(text, systemImage: "exclamationmark.triangle.fill").labelStyle(TightLabel())
                         .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(usageColor(90))
+                } else if showForecast, let b = dailyBudget(item) {
+                    BudgetLine(budget: b, size: 10.5, muted: .primary.opacity(0.6))
                 }
                 Text("\(Int(item.percent)) %").font(.system(size: 11.5, weight: .semibold, design: .rounded))
             }
@@ -2354,7 +2560,7 @@ struct DesktopCard: View {
         .padding(16)
         .frame(width: size.width, height: size.height)
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .modifier(GlassCard(cornerRadius: 24))
         .overlay(alignment: .bottomTrailing) {
             ZStack {
                 // three short diagonal strokes, like a window's resize corner
@@ -2497,7 +2703,8 @@ struct DeskLimits: View {
                     .lineLimit(3).fixedSize(horizontal: false, vertical: true)
             } else {
                 HStack(alignment: .top, spacing: 8) {
-                    ForEach(rings) { DeskRing(item: $0, showForecast: store.error == nil) }
+                    // the daily budget only where the card is wide enough (medium and large)
+                    ForEach(rings) { DeskRing(item: $0, showForecast: store.error == nil, showBudget: store.deskSize.width >= 400) }
                 }.opacity(store.error == nil ? 1 : 0.45)
                 if let e = store.error {
                     Label(e, systemImage: "exclamationmark.triangle.fill").labelStyle(TightLabel())
@@ -2512,6 +2719,7 @@ struct DeskLimits: View {
 struct DeskRing: View {
     let item: LimitItem
     var showForecast = true
+    var showBudget = false
     var body: some View {
         VStack(spacing: 5) {
             ZStack {
@@ -2535,6 +2743,7 @@ struct DeskRing: View {
                         .foregroundStyle(short ? AnyShapeStyle(usageColor(90)) : AnyShapeStyle(Color.white.opacity(0.65)))
                         .labelStyle(TightLabel())
                 }
+                if showForecast, showBudget, let b = dailyBudget(item) { BudgetLine(budget: b, size: 10, muted: .white.opacity(0.65), short: true) }
             }
             .lineLimit(1).minimumScaleFactor(0.75)
         }
@@ -3493,9 +3702,26 @@ struct CardBackground: ViewModifier {
     let popover: Bool
     func body(content: Content) -> some View {
         if popover {
-            content   // the menu-bar popover already brings its own Liquid Glass
+            content   // the menu-bar popover brings its own background (Liquid Glass on macOS 26)
         } else {
-            content.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 30, style: .continuous)).padding(12)
+            content.modifier(GlassCard(cornerRadius: 30)).padding(12)
+        }
+    }
+}
+
+/// The card's background with white text on top: Liquid Glass on macOS 26; before it (macOS 15) a
+/// dark translucent material with a thin light edge, which keeps the white text readable on any
+/// wallpaper.
+struct GlassCard: ViewModifier {
+    let cornerRadius: CGFloat
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if #available(macOS 26, *) {
+            content.glassEffect(.regular, in: shape)
+        } else {
+            content
+                .background(shape.fill(.regularMaterial).environment(\.colorScheme, .dark))
+                .overlay(shape.strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5))
         }
     }
 }
@@ -3599,7 +3825,7 @@ struct WidgetView: View {
                         .frame(maxWidth: .infinity, minHeight: 120)
                 }
             } else {
-                HStack(spacing: 8) { ForEach(rings) { Ring(item: $0, showForecast: store.error == nil) } }.opacity(store.error == nil ? 1 : 0.4)
+                HStack(alignment: .top, spacing: 8) { ForEach(rings) { Ring(item: $0, showForecast: store.error == nil) } }.opacity(store.error == nil ? 1 : 0.4)
                 if let e = store.error {
                     StaleBanner(error: e, updated: store.updated)
                     if store.needsLogin { LimitsHelp(store: store) }
@@ -4026,6 +4252,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 struct Main {
     @MainActor static func main() {
         if CommandLine.arguments.contains("--version") { print("Claude usage widget \(appVersion)"); return }
+        // --statusline [--no-color]: one line for Claude Code's status line, from the widget's limits cache
+        if CommandLine.arguments.contains("--statusline") { StatusLine.run(arguments: CommandLine.arguments); return }
         // --open-at-login on|off|status: the panel's Open at login switch, for scripts (install.sh)
         if let i = CommandLine.arguments.firstIndex(of: "--open-at-login") {
             let arg = CommandLine.arguments.dropFirst(i + 1).first ?? "status"
@@ -4071,8 +4299,16 @@ struct Main {
             let done = DispatchSemaphore(value: 0)
             Task.detached {
                 switch await RemoteUsage.fetch() {
-                case .success(let r): for l in r.limits { print("limit \(l.kind)\t\(l.model ?? "-")\t\(Int(l.percent))%\t\(forecast(l) ?? "no forecast yet")\t\(LimitHistory.window(l).count) samples") }
+                case .success(let r): for l in r.limits {
+                    let budget = dailyBudget(l).map { $0.text() + ($0.over ? " (last 24 h used more)" : "") } ?? "-"
+                    print("limit \(l.kind)\t\(l.model ?? "-")\t\(Int(l.percent))%\t\(forecast(l) ?? "no forecast yet")\tbudget \(budget)\t\(LimitHistory.window(l).count) samples")
+                }
                 case .failure(let e): print("limits ERROR: \(e.message)")
+                }
+                if let c = LimitsCache.read() {
+                    print("limits cache for --statusline: fetched \(duration(Date().timeIntervalSince(c.fetchedAt))) ago, \(c.limits.count) limits")
+                } else {
+                    print("limits cache for --statusline: none yet (the running widget writes it after a fetch)")
                 }
                 if let r = await UpdateCheck.latest() {
                     print("latest release \(r.version): " + (UpdateCheck.isNewer(r.version, than: appVersion) ? "update available" : "up to date"))

@@ -4,7 +4,7 @@
 
 **See your Claude plan limits right in the macOS menu bar — no more opening `/usage` to check how much you have left.**
 
-[![macOS 26+](https://img.shields.io/badge/macOS-26%2B%20(Tahoe)-000000?logo=apple&logoColor=white)](#quick-start)
+[![macOS 15+](https://img.shields.io/badge/macOS-15%2B%20(Sequoia)-000000?logo=apple&logoColor=white)](#quick-start)
 [![Swift](https://img.shields.io/badge/Swift-SwiftUI-F05138?logo=swift&logoColor=white)](ClaudeUsageWidget.swift)
 [![Latest release](https://img.shields.io/github/v/release/jandolecekk/claude-usage-widget?label=release)](https://github.com/jandolecekk/claude-usage-widget/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -29,6 +29,7 @@ The menu bar icon shows the current 5-hour session limit in % and the number of 
 ## Features
 
 - 📊 **Plan limits**: the 5-hour session, the weekly limit and per-model weekly limits, with reset times. Under each ring a forecast says whether that limit lasts until its reset at your current pace or when it runs out (weekly limits use the pace of the last 24 hours); per-model bars warn only when they run out early.
+- 📅 **Daily budget**: under the weekly ring (and on each per-model bar) how much of that limit you can use a day so it lasts until the reset, e.g. *≈ 13% a day to last*. In the warning color when the last 24 hours used more.
 - 📉 **The week so far**: a small chart of the weekly limit since its reset against an even pace.
 - 📈 **Claude Code today and over 7 days**: tokens (including cache), output tokens, replies and sessions, plus a 7-day sparkline.
 - 🗂️ **Usage by project and model**: where the tokens of the last 7 days went, per project (the folder Claude Code ran in, worktrees counted with their repository) or per model.
@@ -41,11 +42,12 @@ The menu bar icon shows the current 5-hour session limit in % and the number of 
 - ⌨️ **Shortcut** ⌃⌥U opens and closes the panel from anywhere.
 - ⚙️ **Settings** (the gear in the panel header): what the menu bar shows (session %, weekly %, both or just the icon; working sessions on or off, with a live preview), and the panel's sections in your order: drag to rearrange, switch off what you don't need.
 - 🚀 **Open at login** with one switch in the settings.
+- ⌨️ **Claude Code status line**: `--statusline` puts the model, the context fill and the session and weekly limits under Claude Code's prompt, in the widget's colours, without an extra API call ([setup](#claude-code-status-line)).
 - 🪟 **Desktop card**: a compact glass card on the desktop with the plan limits (session and weekly rings with the forecast), your Claude Code sessions (working or waiting, context fill; a session past the first context warning stands out) and Mac memory. Make it as big as you like: what fits is shown, the rest of the sessions as "+N more". Each part can be switched off.
 
 ## Quick start
 
-Requires macOS 26 (Tahoe). Plan limits need [Claude Code](https://claude.com/claude-code) installed and logged in.
+Requires macOS 15 (Sequoia) or newer; on macOS 26 (Tahoe) the desktop card has the Liquid Glass look. Plan limits need [Claude Code](https://claude.com/claude-code) installed and logged in.
 
 ### Let Claude install it
 
@@ -74,7 +76,7 @@ cd claude-usage-widget
 
 ### Or download the app
 
-No developer tools needed. The download is built for Apple silicon; on an Intel Mac, [build it from source](#build-from-source).
+No developer tools needed. The download runs on macOS 15 or newer and is built for Apple silicon; on an Intel Mac, [build it from source](#build-from-source).
 
 1. From the [latest release](https://github.com/jandolecekk/claude-usage-widget/releases/latest), download `ClaudeUsage-<version>.zip` and double-click it to unzip.
 2. Move `ClaudeUsage.app` to `Applications` in your home folder (`~/Applications`; Finder → Go → Home, create the folder if it isn't there).
@@ -102,6 +104,7 @@ Quit with the power button in the panel (desktop mode: right-click → *Quit wid
 ## Using it
 
 - **Panel**: click the ✳ icon or press **⌃⌥U**. Header buttons: refresh, settings, notifications on/off, CZ / EN, quit.
+- **Reading the weekly limit**: the ring is what you used, the red line under it (if any) is when it runs out at the pace of the last 24 hours, and *≈ 13% a day to last* is what is left divided by the days to the reset (62 % left, 4.6 days → about 13 % a day). It is amber when the last 24 hours used more than that, which is the same pace that makes the forecast say the limit runs out early. In the last day before the reset it says what is left instead, e.g. *62% left until reset*. The desktop card shows it at medium and large size as *≈ 13% a day*.
 - **Settings** (the gear, or right-click → *Settings…*):
   - *Menu bar*: the session limit, the weekly limit, both (`27 · 38%`) or just the icon, and the number of working sessions (●2) on or off. The preview above shows what you'll get. Warnings (▲ memory, ⚠︎ limit) show in every mode.
   - *Panel*: the sections under the limit rings, in the order the panel shows them. Drag a row by its ☰ handle to move it (or right-click it → *Move up*, *Move down*, *Move to top*, *Move to bottom*) and switch off what you don't need: week progress, limits per model, Claude Code today, projects and models, tips, sessions, Mac memory. The rings always stay on top.
@@ -118,6 +121,29 @@ Quit with the power button in the panel (desktop mode: right-click → *Quit wid
 - **Right-click the panel**: refresh, settings, switch language, turn the ⌃⌥U shortcut off or on, open at login, update check on or off, the version, quit.
 - Plan limits refresh every 5 minutes and right after the Mac wakes, sessions and memory every 10 seconds.
 
+## Claude Code status line
+
+The same numbers can sit under Claude Code's prompt. Add this to `~/.claude/settings.json` (keep the rest of the file; if you already have a `statusLine`, this replaces it):
+
+```json
+"statusLine": {
+  "type": "command",
+  "command": "~/Applications/ClaudeUsage.app/Contents/MacOS/ClaudeUsage --statusline"
+}
+```
+
+Claude Code then shows a line like this after each message:
+
+```
+Opus 5.5 · ctx 42% · 5h 27% · week 38%
+Opus 5.5 · ctx 74% → /session-handoff · 5h 81% ↘ runs out 17:05 · week 75% ↘ runs out Sun 23:00
+```
+
+- **Model** and **context fill** come from what Claude Code passes to the command (or the session's transcript when it passes no context size). Blue below the first context warning, amber from it, red from the second (70 % and 85 % by default, the same settings as the panel). Past the first warning it names your handoff skill when one is installed; past the second, without one, `/compact`.
+- **5h** and **week** are the plan limits in the panel's colours (amber from 70 %, red from 90 %), with *runs out …* when the current pace uses a limit up before its reset. A per-model weekly limit joins at 70 %.
+- **It reads the widget's cache and never calls the API.** The running widget writes `~/Library/Application Support/ClaudeUsage/limits.json` after each fetch (every 5 minutes); the status line only reads that file and takes about 15 ms. So **the widget must be running**: without it the line says `limits ? (start ClaudeUsage)`, and limits older than 15 minutes show dim with their age (`· 31 min old`). A limit whose window has reset since then shows `?`.
+- `--no-color` (or the `NO_COLOR` environment variable) prints it without colours. The language follows the widget's CZ / EN setting.
+
 ## More details
 
 <details>
@@ -126,7 +152,8 @@ Quit with the power button in the panel (desktop mode: right-click → *Quit wid
 <br>
 
 - `--desktop`: the whole panel as a floating glass card on the desktop instead of the menu bar icon. Drag to move; the position is remembered.
-- `--dump`: print what the widget sees to the terminal, for debugging: sessions, Claude Code usage, memory, *Open at login*, the shortcut, and each plan limit with its forecast (or the error).
+- `--dump`: print what the widget sees to the terminal, for debugging: sessions, Claude Code usage, memory, *Open at login*, the shortcut, each plan limit with its forecast and daily budget (or the error), and the age of the limits cache `--statusline` reads.
+- `--statusline`: one line for Claude Code's status line, from the JSON Claude Code pipes in and the limits the running widget cached; `--no-color` for plain text ([details](#claude-code-status-line)).
 - `--version`: print the version.
 - `--open-at-login on|off|status`: the panel's *Open at login* switch, for scripts. Exits 2 when macOS wants approval in Login Items.
 - `--demo`: the panel and the desktop card with made-up data, for screenshots. Nothing is read from your Mac or sent anywhere, and refresh does nothing. Add `--en` for English this run only (the saved language stays).
@@ -149,6 +176,7 @@ Everything stays on your Mac. The widget makes two kinds of network request: the
   - The login itself lasts about a month (`loginExpiresAt` in `claude auth status`). After that the panel says so: run `claude` in Terminal and `/login`. The Claude desktop app passes its own token to its sessions and never updates the Keychain item, so using only the desktop app doesn't keep this login alive.
   - On a rate limit (HTTP 429) the widget waits for the time the API asks for (5 minutes if it doesn't say), refresh clicks included, and the panel says when it tries again.
 - **Limit history** (for the weekly forecast and chart): `~/Library/Application Support/ClaudeUsage/limit-history.json`, a sample when a value changes or every 30 minutes, 8 days kept.
+- **Limits cache** (for `--statusline`): `~/Library/Application Support/ClaudeUsage/limits.json`, the last fetched limits (percents, reset times, forecasts and the plan name; no token), rewritten after each fetch.
 - **Usage stats**: local Claude Code logs in `~/.claude/projects/**/*.jsonl`. Each refresh reads only the lines added since the last one. A project is the folder Claude Code was started in (its `cwd` in the log); `<repo>/.claude/worktrees/*` counts as `<repo>`, and when two projects share a folder name the parent folder is added. What has been read is kept in `~/Library/Application Support/ClaudeUsage/log-scan-cache.plist` (the same session ids, models, token counts and project folders as the logs, 7 days), so a launch takes a fraction of a second instead of reading the whole week again; delete the file to start over.
 - **Handoffs**: `<session folder>/.claude/handoffs/*.md` of the open sessions (last 7 days). The session transcripts in `~/.claude/projects/` are searched for the file name: the first session that mentions its path wrote it, and the first other session that names it in a prompt or opens it with a tool picked it up (a listing of the folder doesn't count). Each transcript is searched once, then only what was added. A handoff skill is a skill whose folder name contains `handoff`, in `<session folder>/.claude/skills/` or `~/.claude/skills/`.
 - **Sessions**: `~/.claude/sessions/<pid>.json` (live PIDs only); subagents from `~/.claude/projects/<cwd>/<session>/subagents/*.jsonl` and `.meta.json`.
@@ -219,11 +247,11 @@ Without a handoff skill the widget recommends `/compact` or a new session instea
 | File | What it is |
 |---|---|
 | `ClaudeUsageWidget.swift` | The whole app (SwiftUI + AppKit), one file |
-| `build.sh` | Compiles it with `swiftc` into an ad-hoc signed `ClaudeUsage.app` (notifications need an app bundle) |
+| `build.sh` | Compiles it with `swiftc` for macOS 15 and newer into an ad-hoc signed `ClaudeUsage.app` (notifications need an app bundle) |
 | `install.sh` | Builds, installs to `~/Applications`, starts; `--uninstall` |
 | `.claude/skills/install-widget/SKILL.md` | Install instructions for Claude and other AI assistants |
-| `.github/workflows/build.yml` | CI on every pull request: build, `--version`, `--dump`, demo, `install.sh`, skill and a check for personal paths |
-| `.github/workflows/release.yml` | On a release: builds the app and attaches `ClaudeUsage-<version>.zip` and its `.sha256` |
+| `.github/workflows/build.yml` | CI on every pull request: build, `--version`, `--dump`, demo, `install.sh`, skill and a check for personal paths on macOS 26, then `--version`, `--dump` and demo of the same build on macOS 15 |
+| `.github/workflows/release.yml` | On a release: builds the app (macOS 15+, Apple silicon) and attaches `ClaudeUsage-<version>.zip` and its `.sha256` |
 | `CHANGELOG.md` | What changed in each version |
 
 `@State` doesn't compile without Xcode (the macro plugin is missing), so UI state lives in `UsageStore`.
