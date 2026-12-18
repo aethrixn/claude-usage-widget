@@ -265,5 +265,6 @@
   "Don't check for updates": "Non cercare aggiornamenti",
   "Quit widget": "Esci dal widget",
   "Session %d%%": "Sessione %d%%",
-  "Week %d%%": "Settimana %d%%"
+  "Week %d%%": "Settimana %d%%",
+  "%d ag.": "%d ag."
 }

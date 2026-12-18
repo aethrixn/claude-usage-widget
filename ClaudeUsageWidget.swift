@@ -3210,7 +3210,7 @@ struct SessionRow: View {
                     VStack(alignment: .trailing, spacing: 1) {
                         Text(duration(Date().timeIntervalSince(s.startedAt)) + (ram > 0 ? " · " + gb(ram) : ""))
                             .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                        Text(compact(tokens) + " tok" + (s.subagents.isEmpty ? "" : " · \(running > 0 ? "\(running)/" : "")\(s.subagents.count) ag."))
+                        Text(compact(tokens) + " tok" + (s.subagents.isEmpty ? "" : " · " + (running > 0 ? "\(running)/" : "") + L("%d ag.", s.subagents.count)))
                             .font(.system(size: 10)).opacity(0.6)
                     }
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).opacity(0.4)
