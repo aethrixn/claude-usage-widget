@@ -6,7 +6,7 @@
 
 [![macOS 26+](https://img.shields.io/badge/macOS-26%2B%20(Tahoe)-000000?logo=apple&logoColor=white)](#quick-start)
 [![Swift](https://img.shields.io/badge/Swift-SwiftUI-F05138?logo=swift&logoColor=white)](ClaudeUsageWidget.swift)
-[![Latest release](https://img.shields.io/github/v/release/jandolecekk/claude-usage-widget?label=download)](https://github.com/jandolecekk/claude-usage-widget/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/jandolecekk/claude-usage-widget?label=release)](https://github.com/jandolecekk/claude-usage-widget/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Build](https://github.com/jandolecekk/claude-usage-widget/actions/workflows/build.yml/badge.svg?branch=clean)](https://github.com/jandolecekk/claude-usage-widget/actions/workflows/build.yml)
 
@@ -18,7 +18,7 @@
 
 - **Know before you hit a limit.** Your 5-hour and weekly limits sit in the menu bar, with a forecast of whether they last until the reset at your current pace, and a notification before you run out.
 - **See what Claude Code is doing.** Open sessions with their status, context fill and cache state, and where this week's tokens went, by project and model.
-- **Nothing to set up.** It uses the Claude Code login you already have: no API key, no extra account, nothing to host. [Download it](#download-the-app) and open it.
+- **Nothing to set up.** It uses the Claude Code login you already have: no API key, no extra account, nothing to host. [Paste one line into Claude Code](#let-claude-install-it) and it installs itself.
 
 🔒 Everything stays on your Mac. The widget makes two kinds of network request: the plan limits from Anthropic's API and a daily update check on GitHub ([details](#where-the-data-comes-from)).
 
@@ -44,9 +44,34 @@ The menu bar icon shows the current 5-hour session limit in % and the number of 
 
 ## Quick start
 
-Requires macOS 26 (Tahoe). Plan limits need [Claude Code](https://claude.com/claude-code) installed and logged in. Three ways to install:
+Requires macOS 26 (Tahoe). Plan limits need [Claude Code](https://claude.com/claude-code) installed and logged in.
 
-### Download the app
+### Let Claude install it
+
+Paste this into Claude Code (or another AI assistant that can run commands on your Mac):
+
+> Install the Claude usage widget from https://github.com/jandolecekk/claude-usage-widget by following `.claude/skills/install-widget/SKILL.md` in that repository.
+
+It clones the repo, asks whether to open the widget at login, builds and installs it, fixes what it can and checks that it works. Building needs Apple's Command Line Tools (no full Xcode); if they are missing, it asks you to install them. Already have the repo open in Claude Code? Type `/install-widget`. To update later, ask the same way with *Update* instead of *Install*.
+
+### Build from source
+
+```sh
+git clone https://github.com/jandolecekk/claude-usage-widget.git
+cd claude-usage-widget
+./install.sh --open-at-login
+```
+
+`install.sh` checks macOS and the Swift toolchain (missing? `xcode-select --install`; full Xcode is not needed), builds the app, installs it as `~/Applications/ClaudeUsage.app`, removes the LaunchAgent of older versions, checks the Claude Code login and starts the app. Drop `--open-at-login` if you don't want it at login; you can switch it later in the panel's settings (the gear).
+
+| | |
+|---|---|
+| Update | `git pull && ./install.sh` (settings and Open at login are kept), or ask Claude to update the widget |
+| Uninstall | `./install.sh --uninstall` |
+| Install elsewhere | `./install.sh --dest ~/Tools` |
+| Run from the repo folder | `./build.sh && open ClaudeUsage.app` |
+
+### Or download the app
 
 No developer tools needed. The download is built for Apple silicon; on an Intel Mac, [build it from source](#build-from-source).
 
@@ -68,31 +93,6 @@ No developer tools needed. The download is built for Apple silicon; on an Intel 
 Want to check the download first? Put the `.sha256` file from the release next to the zip and run `shasum -a 256 -c ClaudeUsage-<version>.zip.sha256` in that folder; it prints `OK`. The zip is built from the tagged source by [a GitHub Actions workflow](.github/workflows/release.yml), so you can see exactly what went into it.
 
 To update, quit the widget, download the new zip and replace the app (macOS may ask once more for the new copy). Settings and *Open at login* are kept.
-
-### Let Claude install it
-
-Paste this into Claude Code (or another AI assistant that can run commands on your Mac):
-
-> Install the Claude usage widget from https://github.com/jandolecekk/claude-usage-widget by following `.claude/skills/install-widget/SKILL.md` in that repository.
-
-It clones the repo, asks whether to open the widget at login, builds and installs it, fixes what it can and checks that it works. Already have the repo open in Claude Code? Type `/install-widget`.
-
-### Build from source
-
-```sh
-git clone https://github.com/jandolecekk/claude-usage-widget.git
-cd claude-usage-widget
-./install.sh --open-at-login
-```
-
-`install.sh` checks macOS and the Swift toolchain (missing? `xcode-select --install`; full Xcode is not needed), builds the app, installs it as `~/Applications/ClaudeUsage.app`, removes the LaunchAgent of older versions, checks the Claude Code login and starts the app. Drop `--open-at-login` if you don't want it at login; you can switch it later in the panel's settings (the gear).
-
-| | |
-|---|---|
-| Update | `git pull && ./install.sh` (settings and Open at login are kept), or ask Claude to update the widget |
-| Uninstall | `./install.sh --uninstall` |
-| Install elsewhere | `./install.sh --dest ~/Tools` |
-| Run from the repo folder | `./build.sh && open ClaudeUsage.app` |
 
 Quit with the power button in the panel (desktop mode: right-click → *Quit widget*).
 
