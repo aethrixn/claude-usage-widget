@@ -454,6 +454,14 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         deliver(title: title, body: body)
     }
 
+    /// Lets once-only alerts fire again, e.g. a session's context warnings after /compact shrank it.
+    func forget(_ keys: [String]) {
+        var fired = defaults.stringArray(forKey: "firedAlerts") ?? []
+        let before = fired.count
+        fired.removeAll { keys.contains($0) }
+        if fired.count != before { defaults.set(fired, forKey: "firedAlerts") }
+    }
+
     private func deliver(title: String, body: String) {
         if inBundle {
             let c = UNMutableNotificationContent()
@@ -699,6 +707,10 @@ final class UsageStore: ObservableObject {
                                          body: tr("Session v \(s.folder) dokončila práci po \(duration(worked)).",
                                                   "Session in \(s.folder) finished after \(duration(worked))."))
                 }
+            }
+            // context shrank below the warnings (/compact, auto-compact): warn again when it fills up
+            if s.context.limit > 0, s.contextPercent < 80 {
+                Notifier.shared.forget([80, 90].map { "ctx-\(s.id)-\($0)" })
             }
             for t in [80.0, 90.0] where s.contextPercent >= t {
                 Notifier.shared.send(.context, key: "ctx-\(s.id)-\(Int(t))",
