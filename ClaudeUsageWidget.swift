@@ -1911,6 +1911,11 @@ struct Ring: View {
             }
         }
         .frame(maxWidth: .infinity)
+        // VoiceOver: one element, "Session (5 h): 27 %, resets in 3 h 23 min, lasts at this pace"
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(item.label)
+        .accessibilityValue(["\(Int(item.percent)) %", resetText(item.resetsAt), showForecast ? shortForecast(item)?.0 : nil]
+            .compactMap { $0?.nonEmpty }.joined(separator: ", "))
     }
 }
 
@@ -3169,7 +3174,7 @@ struct NotificationSettings: View {
         SettingsCard {
             SettingsRow(symbol: "bell.badge.fill", tint: .red, title: tr("Notifikace", "Notifications"),
                         note: on ? nil : tr("Vypnuté, nic nepřijde", "Off, nothing is sent")) {
-                MiniSwitch(on: $store.notificationsOn)
+                MiniSwitch(on: $store.notificationsOn, label: tr("Notifikace", "Notifications"))
             }
             if store.notifPermission == .denied {
                 HStack(spacing: 6) {
@@ -3389,7 +3394,7 @@ struct SettingsView: View {
                     RowDivider()
                     SettingsRow(symbol: "bolt.fill", tint: .green, title: tr("Pracující sessions", "Working sessions"),
                                 note: tr("Počet za ikonou: ●2", "Count after the icon: ●2")) {
-                        MiniSwitch(on: $store.menuBarBusy)
+                        MiniSwitch(on: $store.menuBarBusy, label: tr("Pracující sessions", "Working sessions"))
                     }
                 }
                 Spacer().frame(height: 8)
@@ -3414,7 +3419,7 @@ struct SettingsView: View {
                 if popover {
                     SettingsRow(symbol: "command", tint: Color(white: 0.45), title: tr("Zkratka ⌃⌥U", "Shortcut ⌃⌥U"),
                                 note: store.hotKeyTaken ? tr("Obsazená jinou aplikací", "Taken by another app") : tr("Otevře panel odkudkoli", "Opens the panel from anywhere")) {
-                        MiniSwitch(on: $store.hotKeyOn).disabled(store.hotKeyTaken)
+                        MiniSwitch(on: $store.hotKeyOn, label: tr("Zkratka ⌃⌥U", "Shortcut ⌃⌥U")).disabled(store.hotKeyTaken)
                     }
                 }
                 if popover { RowDivider() }
@@ -3427,12 +3432,12 @@ struct SettingsView: View {
                 RowDivider()
                 SettingsRow(symbol: "arrow.down.circle.fill", tint: .blue, title: tr("Kontrolovat aktualizace", "Check for updates"),
                             note: tr("Jednou denně na GitHubu", "Once a day on GitHub")) {
-                    MiniSwitch(on: $store.checkUpdates)
+                    MiniSwitch(on: $store.checkUpdates, label: tr("Kontrolovat aktualizace", "Check for updates"))
                 }
                 if popover {
                     RowDivider()
                     SettingsRow(symbol: "power", tint: .green, title: tr("Spouštět po přihlášení", "Open at login")) {
-                        MiniSwitch(on: Binding(get: { store.launchAtLogin }, set: { store.setLaunchAtLogin($0) }))
+                        MiniSwitch(on: Binding(get: { store.launchAtLogin }, set: { store.setLaunchAtLogin($0) }), label: tr("Spouštět po přihlášení", "Open at login"))
                     }
                     if store.loginNeedsApproval || store.loginError != nil {
                         VStack(alignment: .leading, spacing: 3) {
@@ -3562,20 +3567,21 @@ struct WidgetView: View {
                 Spacer()
                 Button { store.refresh() } label: {
                     Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .semibold))
-                }.buttonStyle(.plain).opacity(0.6).help(tr("Obnovit", "Refresh"))
+                }.buttonStyle(.plain).opacity(0.6).help(tr("Obnovit", "Refresh")).accessibilityLabel(tr("Obnovit", "Refresh"))
                 Button { withAnimation(.snappy) { store.settingsOpen = true } } label: {
                     Image(systemName: "gearshape").font(.system(size: 11, weight: .semibold))
-                }.buttonStyle(.plain).opacity(0.6).help(tr("Nastavení", "Settings"))
+                }.buttonStyle(.plain).opacity(0.6).help(tr("Nastavení", "Settings")).accessibilityLabel(tr("Nastavení", "Settings"))
                 Button { store.notificationsOn.toggle() } label: {
                     Image(systemName: store.notificationsOn ? "bell.fill" : "bell.slash").font(.system(size: 11, weight: .semibold))
                 }.buttonStyle(.plain).opacity(0.6).help(store.notificationsOn ? tr("Notifikace zapnuté", "Notifications on") : tr("Notifikace vypnuté", "Notifications off"))
+                .accessibilityLabel(tr("Notifikace", "Notifications")).accessibilityValue(store.notificationsOn ? tr("zapnuto", "on") : tr("vypnuto", "off"))
                 Button { store.english.toggle() } label: {
                     Text(store.english ? "CZ" : "EN").font(.system(size: 9.5, weight: .bold))
-                }.buttonStyle(.plain).opacity(0.6).help(tr("Switch to English", "Přepnout do češtiny"))
+                }.buttonStyle(.plain).opacity(0.6).help(tr("Switch to English", "Přepnout do češtiny")).accessibilityLabel(tr("Switch to English", "Přepnout do češtiny"))
                 if popover {
                     Button { NSApp.terminate(nil) } label: {
                         Image(systemName: "power").font(.system(size: 11, weight: .semibold))
-                    }.buttonStyle(.plain).opacity(0.6).help(tr("Ukončit", "Quit"))
+                    }.buttonStyle(.plain).opacity(0.6).help(tr("Ukončit", "Quit")).accessibilityLabel(tr("Ukončit", "Quit"))
                 }
             }
             }
