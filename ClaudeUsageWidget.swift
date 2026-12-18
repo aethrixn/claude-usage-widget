@@ -596,7 +596,7 @@ func gb(_ b: UInt64) -> String {
 @MainActor
 /// The kinds of notification, each with its own switch on the settings page.
 enum AlertKind: String, CaseIterable {
-    case limit, limitBack, weeklyPace, finished, context, memory
+    case limit, limitBack, weeklyPace, finished, context, handoff, memory
 }
 
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
@@ -652,8 +652,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     /// Fires at most once per `key` (persisted, so restarts don't repeat alerts).
     /// `session`: the session it is about (clicking the notification shows it in the panel).
-    /// `copy`: a command the notification offers to copy, e.g. /session-handoff.
-    func send(_ kind: AlertKind, key: String? = nil, title: String, body: String, session: String? = nil, copy: String? = nil) {
+    /// `copy`: text the notification offers to copy, e.g. /session-handoff; `copyTitle` names the button
+    /// ("Copy <text>" by default).
+    func send(_ kind: AlertKind, key: String? = nil, title: String, body: String, session: String? = nil,
+              copy: String? = nil, copyTitle: String? = nil) {
         guard enabled, isOn(kind), !isQuiet() else { return }
         if let key {
             // oldest first, so trimming to 300 drops the oldest keys (a Set kept a random 300 and
@@ -663,7 +665,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             fired.append(key)
             defaults.set(Array(fired.suffix(300)), forKey: "firedAlerts")
         }
-        deliver(title: title, body: body, session: session, copy: copy)
+        deliver(title: title, body: body, session: session, copy: copy, copyTitle: copyTitle)
     }
 
     /// Lets once-only alerts fire again, e.g. a session's context warnings after /compact shrank it.
@@ -676,26 +678,27 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     /// Clicking a notification, or its "Show the session" button: open the panel on that session.
     var onShowSession: (@MainActor (String?) -> Void)?
-    private var copyCommands: Set<String> = []   // commands with a registered "Copy <command>" category
+    private var copyTitles: Set<String> = []   // copy-button titles with a registered category
 
     /// Categories give a notification its buttons. One per command, so the button can name it.
     private func registerCategories() {
         let show = UNNotificationAction(identifier: "show", title: tr("Ukázat session", "Show the session"))
         var cats: Set<UNNotificationCategory> = [UNNotificationCategory(identifier: "session", actions: [show], intentIdentifiers: [])]
-        for cmd in copyCommands {
-            let copy = UNNotificationAction(identifier: "copy", title: tr("Zkopírovat \(cmd)", "Copy \(cmd)"))
-            cats.insert(UNNotificationCategory(identifier: "copy:" + cmd, actions: [copy, show], intentIdentifiers: []))
+        for t in copyTitles {
+            cats.insert(UNNotificationCategory(identifier: "copy:" + t, actions: [UNNotificationAction(identifier: "copy", title: t), show],
+                                               intentIdentifiers: []))
         }
         UNUserNotificationCenter.current().setNotificationCategories(cats)
     }
 
-    private func deliver(title: String, body: String, session: String? = nil, copy: String? = nil) {
+    private func deliver(title: String, body: String, session: String? = nil, copy: String? = nil, copyTitle: String? = nil) {
         if inBundle {
             let c = UNMutableNotificationContent()
             c.title = title; c.body = body; c.sound = .default
             if let copy {
-                if !copyCommands.contains(copy) { copyCommands.insert(copy); registerCategories() }
-                c.categoryIdentifier = "copy:" + copy
+                let t = copyTitle ?? tr("Zkopírovat \(copy)", "Copy \(copy)")
+                if !copyTitles.contains(t) { copyTitles.insert(t); registerCategories() }
+                c.categoryIdentifier = "copy:" + t
                 c.userInfo["copy"] = copy
             } else if session != nil {
                 c.categoryIdentifier = "session"
@@ -980,6 +983,7 @@ final class UsageStore: ObservableObject {
                 self.sessionAlerts(list)
                 self.sessions = list; self.scanningSessions = false
                 if self.handoffs != handoffs { self.handoffs = handoffs }
+                self.handoffAlerts(handoffs, list)
             }
         }
     }
@@ -1011,6 +1015,18 @@ final class UsageStore: ObservableObject {
         }
         lastStatus = Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0.status) })
         busySince = busySince.filter { lastStatus[$0.key] != nil }   // closed sessions
+    }
+
+    /// A session just wrote a handoff nobody picked up yet: say so, with the prompt to continue.
+    func handoffAlerts(_ handoffs: [Handoff], _ list: [SessionInfo], now: Date = Date()) {
+        for h in handoffs where h.next == nil && now.timeIntervalSince(h.created) < 30 * 60 {
+            guard let src = list.first(where: { $0.id == h.source }) else { continue }
+            Notifier.shared.send(.handoff, key: "handoff-\(h.id)",
+                                 title: tr("Handoff připraven: \(src.name)", "Handoff ready: \(src.name)"),
+                                 body: h.title + "\n" + (src.isDesktop ? tr("Vlož pokyn do nové session.", "Paste the prompt into a new session.")
+                                                                       : tr("Nová session ho najde v panelu.", "Start the new session from the panel.")),
+                                 session: src.id, copy: handoffPrompt(h), copyTitle: tr("Zkopírovat pokyn", "Copy the prompt"))
+        }
     }
 
     private func limitAlerts() {
@@ -2704,6 +2720,11 @@ struct NotificationSettings: View {
                     Text(tr("a znovu při", "and again at")).opacity(0.6)
                     percentMenu("ctxWarn2", 85, [60, 70, 80, 85, 90, 95])
                     Spacer()
+                }
+                RowDivider()
+                SettingsRow(symbol: "doc.badge.arrow.up", tint: .green, title: tr("Handoff připraven", "Handoff ready"),
+                            note: tr("Session zapsala handoff, s pokynem k navázání", "A session wrote a handoff; with the prompt to continue")) {
+                    MiniSwitch(on: kind(.handoff), label: tr("Handoff připraven", "Handoff ready"))
                 }
                 RowDivider()
                 SettingsRow(symbol: "memorychip.fill", tint: .purple, title: tr("Kritická paměť", "Critical memory"),
