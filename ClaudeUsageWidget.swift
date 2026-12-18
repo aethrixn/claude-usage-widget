@@ -960,12 +960,13 @@ final class UsageStore: ObservableObject {
         guard runsCommandFiles, let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: terminalApp) else {
             openTerminal(at: h.cwd); return
         }
-        // a .command file runs in a new window of Terminal or iTerm; a login shell, so `claude` is on PATH
+        // a .command file runs in a new window of Terminal or iTerm
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ClaudeUsage", isDirectory: true)
         let file = dir.appendingPathComponent("handoff-\(Int(Date().timeIntervalSince1970)).command")
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            try "#!/bin/zsh -l\ncd \(q(h.cwd)) && exec \(command)\n".write(to: file, atomically: true, encoding: .utf8)
+            // interactive login shell, so `claude` is on PATH however the shell sets it up; the file removes itself
+            try "#!/bin/zsh -il\nrm -f -- \"$0\"\ncd \(q(h.cwd)) && exec \(command)\n".write(to: file, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
         } catch {
             diag.error("handoff command file: \(error.localizedDescription)"); openTerminal(at: h.cwd); return
