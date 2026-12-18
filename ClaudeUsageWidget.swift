@@ -3688,6 +3688,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         Notifier.shared.setUp()
         Notifier.shared.onShowSession = { [weak self] sid in self?.showSession(sid) }
         store.start()
+        // after sleep the limits can be up to 5 minutes old exactly when you look; fetch once the
+        // network is back (a few seconds after waking)
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            diag.notice("woke from sleep")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self?.store.refresh() }
+        }
     }
 
     // MARK: menu bar
