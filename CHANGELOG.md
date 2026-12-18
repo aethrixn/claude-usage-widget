@@ -2,6 +2,11 @@
 
 The version lives in `appVersion` at the top of `ClaudeUsageWidget.swift`; `build.sh` copies it into the app. Releases are tagged `vX.Y.Z` on GitHub, and the widget checks once a day whether a newer one is out.
 
+## Unreleased
+
+### New
+- **A ready-built app to download**: from the next release on, each GitHub release has `ClaudeUsage-<version>.zip` and its `.sha256`, built from the tagged source by a GitHub Actions workflow, so installing no longer needs the Xcode Command Line Tools. The README explains the one-time macOS step for an app that is signed but not notarized (System Settings → Privacy & Security → *Open Anyway*). Building from source and the install skill work as before.
+
 ## 1.3.0 — 2026-12-13
 
 ### New
