@@ -1874,6 +1874,118 @@ enum LimitsCache {
 
 func windowLength(_ l: LimitItem) -> TimeInterval { l.kind == "session" ? 5 * 3600 : 7 * 86400 }
 
+/// `--statusline`: one line for Claude Code's `statusLine` command. Claude Code pipes a JSON object
+/// (model, session, transcript, context window) on stdin; the plan limits come from `LimitsCache`,
+/// which the running widget writes. No network, no Keychain, no log scan: it runs after every message.
+enum StatusLine {
+    struct Input {
+        var model: String?          // display name, e.g. "Opus 5.5"
+        var contextPercent: Double?
+        var cwd: String?
+        var transcript: String?
+    }
+
+    /// Older than this, the cached limits show dim with their age (the widget fetches every 5 minutes).
+    static let staleAfter: TimeInterval = 15 * 60
+
+    static func parse(_ data: Data) -> Input {
+        guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return Input() }
+        var i = Input()
+        let model = o["model"] as? [String: Any]
+        i.model = (model?["display_name"] as? String) ?? (model?["id"] as? String).map(prettyModel)
+        // "Opus 5.5 (1M context)" → "Opus 5.5": the context column says how full it is
+        if let m = i.model, let r = m.range(of: " (") { i.model = String(m[..<r.lowerBound]) }
+        i.cwd = (o["workspace"] as? [String: Any])?["current_dir"] as? String ?? o["cwd"] as? String
+        i.transcript = o["transcript_path"] as? String
+        if let cw = o["context_window"] as? [String: Any] {
+            if let p = (cw["used_percentage"] as? NSNumber)?.doubleValue {
+                i.contextPercent = p
+            } else if let u = cw["current_usage"] as? [String: Any], let size = (cw["context_window_size"] as? NSNumber)?.doubleValue, size > 0 {
+                // the last request's input; total_input_tokens is the whole session's sum, not the context
+                let used = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
+                    .reduce(0.0) { $0 + ((u[$1] as? NSNumber)?.doubleValue ?? 0) }
+                i.contextPercent = used / size * 100
+            }
+        }
+        return i
+    }
+
+    enum Tone { case plain, dim, context, warn, alert, limit }
+
+    /// Pure, so it can be tested: the line for this input and cache at `now`.
+    static func render(_ input: Input, cache: LimitsCache.File?, handoff: String?, now: Date = Date(), color: Bool = true) -> String {
+        func paint(_ s: String, _ t: Tone) -> String {
+            guard color else { return s }
+            let code: String
+            switch t {
+            case .plain: return s
+            case .dim: code = "2"
+            case .context: code = "38;2;102;191;255"     // the widget's context bar blue
+            case .limit: code = "38;2;217;120;87"        // Claude terracotta, like the rings below 70 %
+            case .warn: code = "38;2;255;184;77"
+            case .alert: code = "38;2;255;97;89"
+            }
+            return "\u{1B}[\(code)m\(s)\u{1B}[0m"
+        }
+        var parts: [String] = []
+        if let m = input.model, !m.isEmpty { parts.append(m) }
+
+        if let p = input.contextPercent {
+            let level = p >= ContextWarn.second ? 2 : p >= ContextWarn.first ? 1 : 0
+            var s = paint("ctx \(Int(p.rounded()))%", level == 2 ? .alert : level == 1 ? .warn : .context)
+            if level >= 1, let cmd = handoff { s += " " + paint("→ \(cmd)", level == 2 ? .alert : .warn) }
+            else if level == 2 { s += " " + paint("→ /compact", .alert) }
+            parts.append(s)
+        }
+
+        let f = DateFormatter(); f.locale = Locale(identifier: Lang.english ? "en_US" : "cs_CZ")
+        guard let cache else {
+            parts.append(paint(tr("limity ? (spusť ClaudeUsage)", "limits ? (start ClaudeUsage)"), .dim))
+            return parts.joined(separator: " · ")
+        }
+        let age = now.timeIntervalSince(cache.fetchedAt)
+        let stale = age > staleAfter
+        func limit(_ name: String, _ l: LimitsCache.Limit?) -> String {
+            // a window that has reset since the fetch: the cached percent no longer says anything
+            guard let l, (l.resetsAt ?? .distantFuture) > now else { return paint("\(name) ?", .dim) }
+            let text = "\(name) \(Int(l.percent.rounded()))%"
+            if stale { return paint(text, .dim) }
+            var s = paint(text, l.percent >= 90 ? .alert : l.percent >= 70 ? .warn : .limit)
+            if let hit = l.runsOutAt, hit > now, hit < (l.resetsAt ?? .distantFuture) {
+                f.dateFormat = l.kind == "session" ? "H:mm" : "EEE H:mm"
+                s += " " + paint(tr("↘ dojde ", "↘ runs out ") + f.string(from: hit), .warn)
+            }
+            return s
+        }
+        parts.append(limit("5h", cache.limits.first { $0.kind == "session" }))
+        parts.append(limit(tr("týden", "week"), cache.limits.first { $0.kind == "weekly_all" }))
+        // per-model weekly limits only when they matter
+        for l in cache.limits where l.kind != "session" && l.kind != "weekly_all" && l.percent >= 70 {
+            parts.append(limit(tr("týden ", "week ") + (l.model ?? l.kind), l))
+        }
+        if stale { parts.append(paint(tr("před \(duration(age))", "\(duration(age)) old"), .dim)) }
+        return parts.joined(separator: " · ")
+    }
+
+    static func run(arguments: [String]) {
+        var input = Input()
+        if isatty(STDIN_FILENO) == 0 { input = parse(FileHandle.standardInput.readDataToEndOfFile()) }
+        // no context from Claude Code (older versions, before the first reply): the transcript's last request
+        if input.contextPercent == nil, let t = input.transcript, !t.isEmpty {
+            let c = SessionScanner.context(of: URL(fileURLWithPath: t))
+            if c.limit > 0, c.tokens > 0 {
+                input.contextPercent = Double(c.tokens) / Double(c.limit) * 100
+                if input.model == nil, !c.model.isEmpty { input.model = c.model }
+            }
+        }
+        let color = !arguments.contains("--no-color") && ProcessInfo.processInfo.environment["NO_COLOR"] == nil
+        let handoff = (input.contextPercent ?? 0) >= ContextWarn.first ? HandoffSupport.command(cwd: input.cwd ?? NSHomeDirectory()) : nil
+        // CLAUDE_USAGE_LIMITS_FILE: read another cache file (tests), never written
+        let file = ProcessInfo.processInfo.environment["CLAUDE_USAGE_LIMITS_FILE"].map { URL(fileURLWithPath: $0) } ?? LimitsCache.url
+        print(render(input, cache: LimitsCache.read(from: file), handoff: handoff, color: color))
+    }
+}
+
 /// When the limit runs out at the current pace (.distantFuture = lasts until the reset, nil = not enough
 /// data yet). Session: the average since the window started. Weekly limits: the pace of the last 24 h
 /// from the stored history (once it covers 6 h), else the average since the week started.
@@ -4065,6 +4177,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 struct Main {
     @MainActor static func main() {
         if CommandLine.arguments.contains("--version") { print("Claude usage widget \(appVersion)"); return }
+        // --statusline [--no-color]: one line for Claude Code's status line, from the widget's limits cache
+        if CommandLine.arguments.contains("--statusline") { StatusLine.run(arguments: CommandLine.arguments); return }
         // --open-at-login on|off|status: the panel's Open at login switch, for scripts (install.sh)
         if let i = CommandLine.arguments.firstIndex(of: "--open-at-login") {
             let arg = CommandLine.arguments.dropFirst(i + 1).first ?? "status"
@@ -4112,6 +4226,11 @@ struct Main {
                 switch await RemoteUsage.fetch() {
                 case .success(let r): for l in r.limits { print("limit \(l.kind)\t\(l.model ?? "-")\t\(Int(l.percent))%\t\(forecast(l) ?? "no forecast yet")\t\(LimitHistory.window(l).count) samples") }
                 case .failure(let e): print("limits ERROR: \(e.message)")
+                }
+                if let c = LimitsCache.read() {
+                    print("limits cache for --statusline: fetched \(duration(Date().timeIntervalSince(c.fetchedAt))) ago, \(c.limits.count) limits")
+                } else {
+                    print("limits cache for --statusline: none yet (the running widget writes it after a fetch)")
                 }
                 if let r = await UpdateCheck.latest() {
                     print("latest release \(r.version): " + (UpdateCheck.isNewer(r.version, than: appVersion) ? "update available" : "up to date"))
