@@ -1262,11 +1262,27 @@ final class UsageStore: ObservableObject {
     static let knownTerminals: [(id: String, name: String)] = [
         ("com.apple.Terminal", "Terminal"), ("com.googlecode.iterm2", "iTerm"), ("com.mitchellh.ghostty", "Ghostty"),
         ("dev.warp.Warp-Stable", "Warp"), ("com.github.wez.wezterm", "WezTerm")]
-    /// The known terminals installed on this Mac (Terminal always is).
+    /// The app's own name for itself in the widget's language (Apple's Terminal is "Terminál" in Czech,
+    /// "Terminale" in Italian); `fallback` when the app isn't installed or has no translated name, and
+    /// before macOS 15.4, which can't look up another app's name in a chosen language.
+    static func appDisplayName(_ id: String, fallback: String) -> String {
+        guard #available(macOS 15.4, *), let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id), let app = Bundle(url: url),
+              let loc = Bundle.preferredLocalizations(from: app.localizations, forPreferences: [Lang.current]).first
+        else { return fallback }
+        for key in ["CFBundleDisplayName", "CFBundleName"] {
+            let name = app.localizedString(forKey: key, value: "\u{0}", table: "InfoPlist", localizations: [Locale.Language(identifier: loc)])
+            if name != "\u{0}", name != key, !name.isEmpty { return name }   // "\u{0}": not translated
+        }
+        return fallback
+    }
+    /// The known terminals installed on this Mac (Terminal always is), with their localized names.
     var installedTerminals: [(id: String, name: String)] {
         Self.knownTerminals.filter { $0.id == "com.apple.Terminal" || NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.id) != nil }
+            .map { (id: $0.id, name: Self.appDisplayName($0.id, fallback: $0.name)) }
     }
-    var terminalName: String { Self.knownTerminals.first { $0.id == terminalApp }?.name ?? "Terminal" }
+    var terminalName: String {
+        Self.appDisplayName(terminalApp, fallback: Self.knownTerminals.first { $0.id == terminalApp }?.name ?? "Terminal")
+    }
     /// Opens a new window of the chosen terminal in `folder`.
     func openTerminal(at folder: String) {
         let ws = NSWorkspace.shared
