@@ -81,10 +81,203 @@ final class MainThreadWatchdog: @unchecked Sendable {
     }
 }
 
-// MARK: - Data
+// MARK: - Translations
 
-/// UI language: the system's until the CZ/EN switch in the panel is used (persisted).
+/// UI language. English lives in the code: every UI string is `L("English format", args…)`, and the
+/// English format string is the key. Each other language is one file `Localizations/<code>.json` in the
+/// app's Resources (`build.sh` copies them): `{ "<English format>": "<translation>" }`, or for a count
+/// `{ "<English format>": { "one": "…", "few": "…", "other": "…" } }`. A missing key shows English;
+/// a language without a file is not offered. How to add one: Localizations/README.md.
 enum Lang {
+    /// A translation: plain text, or plural forms picked by the first Int argument.
+    enum Entry { case text(String), plural([String: String]) }
+
+    /// Where the translation files are: Contents/Resources/Localizations (or next to a bare binary).
+    static let folder = Bundle.main.resourceURL?.appendingPathComponent("Localizations")
+
+    /// Codes of the bundled translation files ("cs", "de", "pt-BR", …), sorted. `en.json` is not a
+    /// language of its own: it only adds English plural forms.
+    static let available: [String] = {
+        guard let folder, let files = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return [] }
+        return files.filter { $0.hasSuffix(".json") }.map { String($0.dropLast(5)) }.filter { $0 != "en" }.sorted()
+    }()
+
+    /// Every language on offer, English first.
+    static var choices: [String] { ["en"] + available }
+
+    /// A language's name in that language: "Čeština", "Deutsch", "Português (Brasil)".
+    static func name(_ code: String) -> String {
+        let n = Locale(identifier: code).localizedString(forIdentifier: code) ?? code
+        return n.prefix(1).uppercased(with: Locale(identifier: code)) + n.dropFirst()
+    }
+
+    /// The language the system's preferred languages pick among the choices; English when none fits.
+    static var systemChoice: String {
+        for pref in Locale.preferredLanguages.map({ $0.lowercased() }) {
+            if let c = choices.first(where: { pref == $0.lowercased() || pref.hasPrefix($0.lowercased() + "-") }) { return c }
+            let base = pref.split(separator: "-").first.map(String.init) ?? pref
+            if let c = choices.first(where: { $0.lowercased().split(separator: "-").first.map(String.init) == base }) { return c }
+        }
+        return "en"
+    }
+
+    /// `--lang <code>` (or `--en`): this run only, nothing saved (screenshots, trying a translation).
+    static let override: String? = {
+        let a = CommandLine.arguments
+        if a.contains("--en") { return "en" }
+        if let i = a.firstIndex(of: "--lang"), i + 1 < a.count { return a[i + 1] }
+        return nil
+    }()
+
+    /// The choice made in the panel or the settings; nil = follow the system.
+    static var saved: String? {
+        get { UserDefaults.standard.string(forKey: "language").flatMap { choices.contains($0) ? $0 : nil } }
+        set {
+            if let newValue { UserDefaults.standard.set(newValue, forKey: "language") }
+            else { UserDefaults.standard.removeObject(forKey: "language") }
+            lock.withLock { cached = nil }
+        }
+    }
+
+    /// The language in use.
+    static var current: String { state().code }
+
+    private static func state() -> (code: String, table: [String: Entry], english: [String: Entry]) {
+        lock.withLock {
+            if let cached { return cached }
+            let code = override ?? saved ?? systemChoice
+            let s = (code: code, table: code == "en" ? [:] : load(code), english: load("en"))
+            cached = s
+            return s
+        }
+    }
+
+    /// Dates and times follow the chosen language and the system's region (and its own settings when
+    /// the language is the system's).
+    static var locale: Locale {
+        let code = current, system = Locale.current
+        if system.language.languageCode == Locale(identifier: code).language.languageCode { return .autoupdatingCurrent }
+        if code.contains("-") { return Locale(identifier: code) }
+        return Locale(identifier: code + (system.region.map { "_" + $0.identifier } ?? ""))
+    }
+
+    nonisolated(unsafe) private static var cached: (code: String, table: [String: Entry], english: [String: Entry])?
+    private static let lock = NSLock()
+
+    /// A translation file as a table; empty when it is missing or broken (`--check-translations` says why).
+    static func load(_ code: String) -> [String: Entry] {
+        guard let url = folder?.appendingPathComponent(code + ".json") else { return [:] }
+        return (try? parse(Data(contentsOf: url))) ?? [:]
+    }
+
+    struct FileError: Error { let message: String }
+
+    static func parse(_ data: Data) throws -> [String: Entry] {
+        let json: Any
+        do { json = try JSONSerialization.jsonObject(with: data) } catch { throw FileError(message: "not valid JSON (\(error.localizedDescription))") }
+        guard let obj = json as? [String: Any] else { throw FileError(message: "not a JSON object") }
+        var out: [String: Entry] = [:]
+        for (k, v) in obj {
+            if let s = v as? String { out[k] = .text(s) }
+            else if let p = v as? [String: String] { out[k] = .plural(p) }
+            else { throw FileError(message: "\"\(k)\": a value must be a string or an object of strings") }
+        }
+        return out
+    }
+
+    /// The template for a key in the current language: its translation, else English (`en.json`, else the key).
+    static func template(_ key: String, count: Int?) -> String {
+        let (code, table, english) = state()
+        for (lang, t) in [(code, table), ("en", english)] {
+            switch t[key] {
+            case .text(let s)?: return s
+            case .plural(let forms)?:
+                if let s = forms[plural(count ?? 0, lang)] ?? forms["other"] { return s }
+            case nil: continue
+            }
+        }
+        return key
+    }
+
+    /// The CLDR plural category of a whole number. Languages not listed use one (1) / other.
+    static func plural(_ n: Int, _ code: String) -> String {
+        let n = abs(n), lang = code.split(separator: "-").first.map(String.init) ?? code
+        switch lang {
+        case "cs", "sk": return n == 1 ? "one" : (2...4).contains(n) ? "few" : "other"
+        case "pl": return n == 1 ? "one" : (2...4).contains(n % 10) && !(12...14).contains(n % 100) ? "few" : "many"
+        case "ru", "uk", "be":
+            return n % 10 == 1 && n % 100 != 11 ? "one" : (2...4).contains(n % 10) && !(12...14).contains(n % 100) ? "few" : "many"
+        case "fr": return n <= 1 ? "one" : "other"
+        case "pt": return code == "pt-PT" ? (n == 1 ? "one" : "other") : n <= 1 ? "one" : "other"
+        case "ja", "ko", "zh", "vi", "th", "id", "ms": return "other"
+        default: return n == 1 ? "one" : "other"
+        }
+    }
+
+    /// The categories a language's plural forms need (all of them must be in a plural entry).
+    static func pluralCategories(_ code: String) -> Set<String> {
+        Set((0...200).map { plural($0, code) })
+    }
+
+    /// A format string as pieces: text, and arguments by index (0-based) with their type, `@` or `d`.
+    /// `%%` is a percent sign; `%2$@` takes the second argument. nil: a lone or unknown `%`.
+    enum Piece: Equatable { case text(String), arg(Int, Character) }
+    static func pieces(_ format: String) -> [Piece]? {
+        var out: [Piece] = [], text = "", next = 0
+        var i = format.startIndex
+        while i < format.endIndex {
+            let c = format[i]
+            i = format.index(after: i)
+            guard c == "%" else { text.append(c); continue }
+            guard i < format.endIndex else { return nil }
+            if format[i] == "%" { text.append("%"); i = format.index(after: i); continue }
+            var digits = ""
+            var j = i
+            while j < format.endIndex, format[j].isASCII, format[j].isNumber { digits.append(format[j]); j = format.index(after: j) }
+            var index = next
+            if !digits.isEmpty {
+                guard j < format.endIndex, format[j] == "$", let n = Int(digits), n >= 1 else { return nil }
+                index = n - 1; j = format.index(after: j)
+            } else { next += 1 }
+            guard j < format.endIndex, format[j] == "@" || format[j] == "d" else { return nil }
+            if !text.isEmpty { out.append(.text(text)); text = "" }
+            out.append(.arg(index, format[j]))
+            i = format.index(after: j)
+        }
+        if !text.isEmpty { out.append(.text(text)) }
+        return out
+    }
+
+    /// The arguments a format string takes: index → type.
+    static func placeholders(_ format: String) -> [Int: Character]? {
+        guard let p = pieces(format) else { return nil }
+        var out: [Int: Character] = [:]
+        for case .arg(let i, let t) in p { out[i] = t }
+        return out
+    }
+}
+
+/// A value for a placeholder: `%@` takes any of them, `%d` an Int.
+protocol LArg {}
+extension String: LArg {}
+extension Substring: LArg {}
+extension Int: LArg {}
+
+/// A UI string in the chosen language. `key` is the English format string, always a literal right
+/// after `L(` (the build lists the keys from the source this way): `L("Context %d%%", n)`,
+/// `L("%@ is waiting for you", name)`. A literal percent sign is `%%`.
+func L(_ key: String, _ args: LArg...) -> String {
+    let template = Lang.template(key, count: args.lazy.compactMap { $0 as? Int }.first)
+    guard let pieces = Lang.pieces(template) else { return template }
+    return pieces.map { p -> String in
+        switch p {
+        case .text(let s): return s
+        case .arg(let i, _): return i < args.count ? "\(args[i])" : ""
+        }
+    }.joined()
+}
+
+extension Lang {
     /// The CZ/EN choice from the panel; until one is made, Czech only for a Czech system language.
     static var english: Bool {
         get {
@@ -97,6 +290,8 @@ enum Lang {
 }
 
 func tr(_ cs: String, _ en: String) -> String { Lang.english ? en : cs }
+
+// MARK: - Data
 
 struct LimitItem: Identifiable {
     let id: String
