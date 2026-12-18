@@ -2,6 +2,12 @@
 
 The version lives in `appVersion` at the top of `ClaudeUsageWidget.swift`; `build.sh` copies it into the app. Releases are tagged `vX.Y.Z` on GitHub, and the widget checks once a day whether a newer one is out.
 
+## 1.6.0 — 2026-12-18
+
+### New
+- **Runs on macOS 15 (Sequoia)**, not only on macOS 26 (Tahoe). One build runs on both: on macOS 26 the desktop card and the `--desktop` panel keep their Liquid Glass; on macOS 15 they get a dark translucent background with a thin light edge, so the white text stays readable. `install.sh` and the install skill accept macOS 15, and the downloadable zip runs there too.
+- CI runs the app built on macOS 26 on a macOS 15 runner as well (`--version`, `--dump` and the demo).
+
 ## 1.5.1 — 2026-12-18
 
 ### Fixed
