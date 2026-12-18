@@ -2345,9 +2345,16 @@ struct NotificationSettings: View {
                 }
                 RowDivider()
                 SettingsRow(symbol: "text.line.last.and.arrowtriangle.forward", tint: .teal, title: tr("Plný kontext", "Context filling up"),
-                            note: tr("Session na \(Int(ContextWarn.first)) a \(Int(ContextWarn.second)) % kontextu",
-                                     "A session at \(Int(ContextWarn.first)) and \(Int(ContextWarn.second))% of its context")) {
+                            note: tr("Jednou za session; i tip a barva lišty", "Once per session; also the tip and the bar colour")) {
                     MiniSwitch(on: kind(.context), label: tr("Plný kontext", "Context filling up"))
+                }
+                // shown even with the notification off: the same two values drive the tip and the bar colours
+                detail {
+                    Text(tr("Při", "At")).opacity(0.6)
+                    percentMenu("ctxWarn1", 70, [40, 50, 60, 70, 75, 80])
+                    Text(tr("a znovu při", "and again at")).opacity(0.6)
+                    percentMenu("ctxWarn2", 85, [60, 70, 80, 85, 90, 95])
+                    Spacer()
                 }
                 RowDivider()
                 SettingsRow(symbol: "memorychip.fill", tint: .purple, title: tr("Kritická paměť", "Critical memory"),
