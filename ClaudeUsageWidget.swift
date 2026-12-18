@@ -8,8 +8,13 @@ import os
 import UniformTypeIdentifiers
 
 /// The released version (also written into Info.plist by build.sh) and where releases live.
-let appVersion = "1.9.0"
+let appVersion = "1.9.1"
 let repoSlug = "jandolecekk/claude-usage-widget"
+
+/// --demo: made-up data for screenshots. It keeps its settings in a domain of its own
+/// (com.jandolecek.claude-usage.demo), so trying the demo never changes the installed app's settings.
+let isDemo = CommandLine.arguments.contains("--demo")
+let prefs: UserDefaults = isDemo ? (UserDefaults(suiteName: "com.jandolecek.claude-usage.demo") ?? .standard) : .standard
 
 /// Diagnostics: panel open/close, shortcut, limit fetches and main-thread stalls. Never tokens, never session names.
 /// Written to ~/Library/Logs/ClaudeUsage/widget.log (readable without any permission; `log show` needs one that
@@ -131,10 +136,10 @@ enum Lang {
 
     /// The choice made in the panel or the settings; nil = follow the system.
     static var saved: String? {
-        get { UserDefaults.standard.string(forKey: "language").flatMap { choices.contains($0) ? $0 : nil } }
+        get { prefs.string(forKey: "language").flatMap { choices.contains($0) ? $0 : nil } }
         set {
-            if let newValue { UserDefaults.standard.set(newValue, forKey: "language") }
-            else { UserDefaults.standard.removeObject(forKey: "language") }
+            if let newValue { prefs.set(newValue, forKey: "language") }
+            else { prefs.removeObject(forKey: "language") }
             lock.withLock { cached = nil }
         }
     }
@@ -471,8 +476,8 @@ struct SessionInfo: Identifiable {
 /// The two context warnings in % of the window, shared by the notification, the tip and the bar colours
 /// (defaults keys "ctxWarn1" / "ctxWarn2").
 enum ContextWarn {
-    static var first: Double { Double(UserDefaults.standard.object(forKey: "ctxWarn1") as? Int ?? 70) }
-    static var second: Double { max(first + 1, Double(UserDefaults.standard.object(forKey: "ctxWarn2") as? Int ?? 85)) }
+    static var first: Double { Double(prefs.object(forKey: "ctxWarn1") as? Int ?? 70) }
+    static var second: Double { max(first + 1, Double(prefs.object(forKey: "ctxWarn2") as? Int ?? 85)) }
 }
 
 struct ContextInfo {
@@ -969,7 +974,7 @@ enum AlertKind: String, CaseIterable {
 
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     static let shared = Notifier()
-    private let defaults = UserDefaults.standard
+    private let defaults = prefs
     private var inBundle: Bool { Bundle.main.bundleIdentifier != nil }
 
     var enabled: Bool {
@@ -1165,18 +1170,18 @@ final class UsageStore: ObservableObject {
     @Published var popoverMaxHeight: CGFloat = 700
     /// The glass card on the desktop (the key is from when it showed only memory) and the parts of it
     /// the user turned off (DeskPart raw values). No parts left = no card.
-    @Published var desktopCard = UserDefaults.standard.object(forKey: "memDesktop") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(desktopCard, forKey: "memDesktop") }
+    @Published var desktopCard = prefs.object(forKey: "memDesktop") as? Bool ?? true {
+        didSet { prefs.set(desktopCard, forKey: "memDesktop") }
     }
-    @Published var deskHidden = Set(UserDefaults.standard.stringArray(forKey: "deskHidden") ?? []) {
-        didSet { UserDefaults.standard.set(deskHidden.sorted(), forKey: "deskHidden") }
+    @Published var deskHidden = Set(prefs.stringArray(forKey: "deskHidden") ?? []) {
+        didSet { prefs.set(deskHidden.sorted(), forKey: "deskHidden") }
     }
     /// The card's size (its glass), from a preset or the grip in its corner.
     @Published var deskSize = UsageStore.savedDeskSize() {
-        didSet { UserDefaults.standard.set(NSStringFromSize(deskSize), forKey: "deskSize") }
+        didSet { prefs.set(NSStringFromSize(deskSize), forKey: "deskSize") }
     }
     static func savedDeskSize() -> CGSize {
-        guard let s = UserDefaults.standard.string(forKey: "deskSize").map(NSSizeFromString), s.width > 0, s.height > 0 else { return DeskSize.medium.size }
+        guard let s = prefs.string(forKey: "deskSize").map(NSSizeFromString), s.width > 0, s.height > 0 else { return DeskSize.medium.size }
         return DeskSize.clamp(s)
     }
     /// The preset the card is at (nil for a dragged size); setting one resizes the card.
@@ -1191,31 +1196,31 @@ final class UsageStore: ObservableObject {
     private var scanningMem = false
 
     // Start at login via the system's Login Items (SMAppService), for the app at its current path.
-    @Published var hotKeyOn = UserDefaults.standard.object(forKey: "hotKey") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(hotKeyOn, forKey: "hotKey") }
+    @Published var hotKeyOn = prefs.object(forKey: "hotKey") as? Bool ?? true {
+        didSet { prefs.set(hotKeyOn, forKey: "hotKey") }
     }
     @Published var hotKeyTaken = false   // another app owns ⌃⌥U
 
     // Appearance, set on the panel's settings page.
     /// What the menu bar shows next to the icon: "session", "weekly", "both" or "icon" (nothing).
-    @Published var menuBarShows = UserDefaults.standard.string(forKey: "menuBarShows") ?? "session" {
-        didSet { UserDefaults.standard.set(menuBarShows, forKey: "menuBarShows") }
+    @Published var menuBarShows = prefs.string(forKey: "menuBarShows") ?? "session" {
+        didSet { prefs.set(menuBarShows, forKey: "menuBarShows") }
     }
-    @Published var menuBarBusy = UserDefaults.standard.object(forKey: "menuBarBusy") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(menuBarBusy, forKey: "menuBarBusy") }
+    @Published var menuBarBusy = prefs.object(forKey: "menuBarBusy") as? Bool ?? true {
+        didSet { prefs.set(menuBarBusy, forKey: "menuBarBusy") }
     }
     /// Panel sections the user turned off (PanelSection raw values).
-    @Published var hiddenSections = Set(UserDefaults.standard.stringArray(forKey: "hiddenSections") ?? []) {
-        didSet { UserDefaults.standard.set(hiddenSections.sorted(), forKey: "hiddenSections") }
+    @Published var hiddenSections = Set(prefs.stringArray(forKey: "hiddenSections") ?? []) {
+        didSet { prefs.set(hiddenSections.sorted(), forKey: "hiddenSections") }
     }
     func shows(_ s: PanelSection) -> Bool { !hiddenSections.contains(s.rawValue) }
     /// The order of the panel sections under the limit rings. Saved names the app no longer knows are
     /// dropped; sections added in a newer version join at their default place.
     @Published var sectionOrder = UsageStore.savedOrder() {
-        didSet { UserDefaults.standard.set(sectionOrder.map(\.rawValue), forKey: "sectionOrder") }
+        didSet { prefs.set(sectionOrder.map(\.rawValue), forKey: "sectionOrder") }
     }
     static func savedOrder() -> [PanelSection] {
-        let saved = (UserDefaults.standard.stringArray(forKey: "sectionOrder") ?? []).compactMap(PanelSection.init(rawValue:))
+        let saved = (prefs.stringArray(forKey: "sectionOrder") ?? []).compactMap(PanelSection.init(rawValue:))
         var out = saved
         for (i, sec) in PanelSection.allCases.enumerated() where !out.contains(sec) { out.insert(sec, at: min(i, out.count)) }
         return out
@@ -1230,8 +1235,8 @@ final class UsageStore: ObservableObject {
     func resetAppearance() {
         sectionOrder = PanelSection.allCases; hiddenSections = []; menuBarShows = "session"; menuBarBusy = true
     }
-    @Published var breakdownByModel = UserDefaults.standard.bool(forKey: "breakdownByModel") {
-        didSet { UserDefaults.standard.set(breakdownByModel, forKey: "breakdownByModel") }
+    @Published var breakdownByModel = prefs.bool(forKey: "breakdownByModel") {
+        didSet { prefs.set(breakdownByModel, forKey: "breakdownByModel") }
     }
     @Published var settingsOpen = false {
         didSet { if !settingsOpen { draggingSection = nil } }   // a drag dropped outside the list leaves no row marked
@@ -1247,12 +1252,12 @@ final class UsageStore: ObservableObject {
         Binding(get: get, set: { v in self.objectWillChange.send(); set(v) })
     }
     func intDefault(_ key: String, _ fallback: Int) -> Binding<Int> {
-        notifSetting({ UserDefaults.standard.object(forKey: key) as? Int ?? fallback }, { UserDefaults.standard.set($0, forKey: key) })
+        notifSetting({ prefs.object(forKey: key) as? Int ?? fallback }, { prefs.set($0, forKey: key) })
     }
 
     /// The terminal app that "Open in terminal" uses (bundle id); Terminal unless the user picks another.
-    @Published var terminalApp = UserDefaults.standard.string(forKey: "terminalApp") ?? "com.apple.Terminal" {
-        didSet { UserDefaults.standard.set(terminalApp, forKey: "terminalApp") }
+    @Published var terminalApp = prefs.string(forKey: "terminalApp") ?? "com.apple.Terminal" {
+        didSet { prefs.set(terminalApp, forKey: "terminalApp") }
     }
     static let knownTerminals: [(id: String, name: String)] = [
         ("com.apple.Terminal", "Terminal"), ("com.googlecode.iterm2", "iTerm"), ("com.mitchellh.ghostty", "Ghostty"),
@@ -1306,16 +1311,16 @@ final class UsageStore: ObservableObject {
         }
     }
 
-    @Published var checkUpdates = UserDefaults.standard.object(forKey: "checkUpdates") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(checkUpdates, forKey: "checkUpdates"); if checkUpdates { checkForUpdate(force: true) } else { newRelease = nil } }
+    @Published var checkUpdates = prefs.object(forKey: "checkUpdates") as? Bool ?? true {
+        didSet { prefs.set(checkUpdates, forKey: "checkUpdates"); if checkUpdates { checkForUpdate(force: true) } else { newRelease = nil } }
     }
     @Published var newRelease: UpdateCheck.Release?
 
     func checkForUpdate(force: Bool = false) {
         guard checkUpdates, !demo else { return }
-        let last = UserDefaults.standard.object(forKey: "lastUpdateCheck") as? Date ?? .distantPast
+        let last = prefs.object(forKey: "lastUpdateCheck") as? Date ?? .distantPast
         guard force || Date().timeIntervalSince(last) > 86400 else { return }
-        UserDefaults.standard.set(Date(), forKey: "lastUpdateCheck")
+        prefs.set(Date(), forKey: "lastUpdateCheck")
         Task {
             guard let r = await UpdateCheck.latest() else { return }   // offline or no release yet: say nothing
             newRelease = UpdateCheck.isNewer(r.version, than: appVersion) ? r : nil
@@ -1327,7 +1332,8 @@ final class UsageStore: ObservableObject {
     @Published var loginError: String?
 
     func setLaunchAtLogin(_ on: Bool) {
-        UserDefaults.standard.set(on, forKey: "openAtLogin")   // the choice itself (see restoreLoginItem)
+        prefs.set(on, forKey: "openAtLogin")   // the choice itself (see restoreLoginItem)
+        if demo { launchAtLogin = on; return }   // the Login Items entry belongs to the installed app
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             loginError = nil
@@ -1348,12 +1354,12 @@ final class UsageStore: ObservableObject {
     /// the app can lose it too. The user's choice is kept in the defaults, so at launch a missing
     /// registration is put back.
     static func restoreLoginItem() {
-        guard UserDefaults.standard.bool(forKey: "openAtLogin"), SMAppService.mainApp.status != .enabled else { return }
+        guard prefs.bool(forKey: "openAtLogin"), SMAppService.mainApp.status != .enabled else { return }
         try? SMAppService.mainApp.register()
     }
 
     /// --demo: made-up data for screenshots; nothing is read from this Mac or sent anywhere.
-    let demo = CommandLine.arguments.contains("--demo")
+    let demo = isDemo
 
     func refreshMemory() {
         if demo { return }
@@ -1455,7 +1461,7 @@ final class UsageStore: ObservableObject {
                                      body: capFirst(resetText(l.resetsAt)) + ".")
             }
         }
-        let d = UserDefaults.standard
+        let d = prefs
         let (state, back) = LimitBack.check(limits, state: d.dictionary(forKey: LimitBack.stateKey) as? [String: Double] ?? [:])
         d.set(state, forKey: LimitBack.stateKey)
         for l in back {
@@ -3730,9 +3736,9 @@ struct NotificationSettings: View {
                 detail {
                     Text(L("At")).opacity(0.6)
                     Picker("", selection: store.notifSetting({ Int(ContextWarn.first) }, { v in
-                        UserDefaults.standard.set(v, forKey: "ctxWarn1")
-                        if Int(ContextWarn.second) <= v || (UserDefaults.standard.object(forKey: "ctxWarn2") as? Int ?? 85) <= v {
-                            UserDefaults.standard.set([60, 70, 80, 85, 90, 95].first { $0 > v } ?? 95, forKey: "ctxWarn2")
+                        prefs.set(v, forKey: "ctxWarn1")
+                        if Int(ContextWarn.second) <= v || (prefs.object(forKey: "ctxWarn2") as? Int ?? 85) <= v {
+                            prefs.set([60, 70, 80, 85, 90, 95].first { $0 > v } ?? 95, forKey: "ctxWarn2")
                         }
                     })) {
                         ForEach([40, 50, 60, 70, 75, 80], id: \.self) { Text("\($0) %").tag($0) }
@@ -3756,7 +3762,7 @@ struct NotificationSettings: View {
                 RowDivider()
                 SettingsRow(symbol: "moon.fill", tint: .indigo, title: L("Quiet hours"),
                             note: L("What still applies comes afterwards")) {
-                    MiniSwitch(on: store.notifSetting({ n.quietHours }, { UserDefaults.standard.set($0, forKey: "quietHours") }),
+                    MiniSwitch(on: store.notifSetting({ n.quietHours }, { prefs.set($0, forKey: "quietHours") }),
                                label: L("Quiet hours"))
                 }
                 if n.quietHours {
@@ -4236,8 +4242,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let watchdog = MainThreadWatchdog()
     /// Where the icon was the last time a click opened the panel; the shortcut opens it there.
     var lastIconRect: NSRect? {
-        get { UserDefaults.standard.string(forKey: "lastIconRect").map(NSRectFromString) }
-        set { UserDefaults.standard.set(newValue.map(NSStringFromRect), forKey: "lastIconRect") }
+        get { prefs.string(forKey: "lastIconRect").map(NSRectFromString) }
+        set { prefs.set(newValue.map(NSStringFromRect), forKey: "lastIconRect") }
     }
     // desktop card
     var cardWindow: NSWindow?
@@ -4278,10 +4284,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func setUpMenuBar() {
         // The menu bar here is full and new items land behind the notch: ask for a slot near the clock
         // (position = points from the right edge). ⌘-dragging the icon later overrides this.
-        let posKey = "NSStatusItem Preferred Position ClaudeUsage"
-        if UserDefaults.standard.object(forKey: posKey) == nil { UserDefaults.standard.set(300, forKey: posKey) }
+        // AppKit keeps these in the app's own domain; the demo uses its own name so it never moves yours.
+        let itemName = isDemo ? "ClaudeUsageDemo" : "ClaudeUsage"
+        let posKey = "NSStatusItem Preferred Position \(itemName)"
+        if isDemo { UserDefaults.standard.register(defaults: [posKey: 300]) }   // in memory only
+        else if UserDefaults.standard.object(forKey: posKey) == nil { UserDefaults.standard.set(300, forKey: posKey) }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusItem.autosaveName = "ClaudeUsage"
+        statusItem.autosaveName = itemName
         statusItem.button?.target = self
         statusItem.button?.action = #selector(togglePopover)
         statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -4478,8 +4487,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             w.isMovableByWindowBackground = true
             w.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
             w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
-            w.setFrameAutosaveName("MemoryWidget")
-            if !(w.setFrameUsingName("MemoryWidget") && w.frame.width > 10), let s = (NSScreen.screens.first { $0.localizedName.contains("Built-in") } ?? NSScreen.screens.first)?.visibleFrame {
+            // the demo doesn't remember where its card was, so it never moves yours
+            if !isDemo { w.setFrameAutosaveName("MemoryWidget") }
+            if !(!isDemo && w.setFrameUsingName("MemoryWidget") && w.frame.width > 10), let s = (NSScreen.screens.first { $0.localizedName.contains("Built-in") } ?? NSScreen.screens.first)?.visibleFrame {
                 // under the system widgets (calendar/weather + photos) in the left column
                 w.setFrame(NSRect(x: s.minX + 4, y: s.maxY - 370 - 260, width: 270, height: 260), display: false)
             }
@@ -4517,8 +4527,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         window.isMovableByWindowBackground = true
         window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
         window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
-        window.setFrameAutosaveName("ClaudeUsageWidget")
-        let restored = window.setFrameUsingName("ClaudeUsageWidget") && window.frame.width > 10
+        if !isDemo { window.setFrameAutosaveName("ClaudeUsageWidget") }
+        let restored = !isDemo && window.setFrameUsingName("ClaudeUsageWidget") && window.frame.width > 10
         if !restored, let s = NSScreen.main?.visibleFrame {
             // below the system widgets in the top-left column
             window.setFrame(NSRect(x: s.minX + 4, y: s.maxY - 300 - 300, width: 344, height: 300), display: false)
@@ -4541,7 +4551,7 @@ struct Main {
         if let i = CommandLine.arguments.firstIndex(of: "--open-at-login") {
             let arg = CommandLine.arguments.dropFirst(i + 1).first ?? "status"
             do {
-                if arg == "on" || arg == "off" { UserDefaults.standard.set(arg == "on", forKey: "openAtLogin") }
+                if arg == "on" || arg == "off" { prefs.set(arg == "on", forKey: "openAtLogin") }
                 if arg == "on" { try SMAppService.mainApp.register() }
                 if arg == "off" { try SMAppService.mainApp.unregister() }
             } catch {

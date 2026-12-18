@@ -158,7 +158,7 @@ Opus 5.5 · ctx 74% → /session-handoff · 5h 81% ↘ runs out 17:05 · week 75
 - `--strings [code]`: the English texts the app shows, one a line; with a language code, that language's translation file with `""` where a text is missing ([translating](Localizations/README.md)).
 - `--check-translations [folder]`: check the translation files (missing, unused or empty texts, placeholders, plural forms); exits 1 on a problem.
 - `--open-at-login on|off|status`: the panel's *Open at login* switch, for scripts. Exits 2 when macOS wants approval in Login Items.
-- `--demo`: the panel and the desktop card with made-up data, for screenshots. Nothing is read from your Mac or sent anywhere, and refresh does nothing. Add `--lang <code>` (e.g. `--lang cs`, or `--en`) for a language this run only; the saved one stays.
+- `--demo`: the panel and the desktop card with made-up data, for screenshots. Nothing is read from your Mac or sent anywhere, and refresh does nothing. Its settings live in their own `com.jandolecek.claude-usage.demo` domain, so the demo never changes the installed app's settings, card position or Login Items entry. Add `--lang <code>` (e.g. `--lang cs`, or `--en`) for a language this run only; the saved one stays.
 
 ```sh
 ~/Applications/ClaudeUsage.app/Contents/MacOS/ClaudeUsage --dump
@@ -185,7 +185,7 @@ Everything stays on your Mac. The widget makes two kinds of network request: the
 - **Context window**: not stored in the logs. When `modelSettings.<model>.autoCompactWindow` is set in `~/.claude/settings.json`, the widget uses it; otherwise it assumes 1M tokens for the 5.x Opus / Fable / Sonnet models (auto-compact was observed at 976k) and 200k for Haiku; see `contextLimit(for:)`. Cache TTL is 1 h when `usage.cache_creation.ephemeral_1h_input_tokens` is present, otherwise 5 min.
 - **Memory**: totals computed the way Activity Monitor does (app = internal − purgeable, wired, compressor pages), swap from `vm.swapusage`, pressure from `kern.memorystatus_vm_pressure_level`. Per process it uses `ri_phys_footprint` (Activity Monitor's *Memory* column), grouped by the owning `.app`. Claude Code = every `claude` process plus everything it spawned (MCP servers, shells, dev servers). Root processes can't be read.
 - **Updates**: once a day `api.github.com/repos/jandolecekk/claude-usage-widget/releases/latest` (public, no token). When a newer release is out, the panel shows a note with a link to what's new. Turn it off in the settings or the right-click menu.
-- **Settings** (language, notifications and their thresholds and quiet hours, shortcut, terminal, update check, menu bar contents, section order and hidden sections, panel position, desktop card): the `com.jandolecek.claude-usage` defaults domain. Limits you used up wait there (`usedUpLimits`) until they are back.
+- **Settings** (language, notifications and their thresholds and quiet hours, shortcut, terminal, update check, menu bar contents, section order and hidden sections, panel position, desktop card): the `com.jandolecek.claude-usage` defaults domain. Limits you used up wait there (`usedUpLimits`) until they are back. `--demo` uses `com.jandolecek.claude-usage.demo` instead.
 - **Diagnostics**: `~/Library/Logs/ClaudeUsage/widget.log` and the macOS unified log, subsystem `com.jandolecek.claude-usage` (see [Notes](#notes)); both stay on your Mac.
 
 </details>

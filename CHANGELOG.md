@@ -2,6 +2,11 @@
 
 The version lives in `appVersion` at the top of `ClaudeUsageWidget.swift`; `build.sh` copies it into the app. Releases are tagged `vX.Y.Z` on GitHub, and the widget checks once a day whether a newer one is out.
 
+## 1.9.1 — 2026-12-18
+
+### Fixed
+- **`--demo` no longer changes your settings.** The demo keeps its settings in a domain of its own, `com.jandolecek.claude-usage.demo`, so changing the language, sections or notifications while trying it leaves the installed app's settings alone. It also doesn't move your desktop card or your menu bar icon, and its *Open at login* switch doesn't touch the installed app's Login Items entry.
+
 ## 1.9.0 — 2026-12-18
 
 ### New
