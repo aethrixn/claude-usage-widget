@@ -2,6 +2,17 @@
 
 The version lives in `appVersion` at the top of `ClaudeUsageWidget.swift`; `build.sh` copies it into the app. Releases are tagged `vX.Y.Z` on GitHub, and the widget checks once a day whether a newer one is out.
 
+## 1.7.0 — 2026-12-18
+
+### New
+- **Daily budget** for weekly limits: under the weekly ring, how much of the limit you can use a day so it lasts until the reset (what is left divided by the days to the reset, e.g. "≈ 13% a day to last", CZ „≈ 13 % denně do resetu“). Under a day before the reset it says what is left instead ("62% left until reset"). It turns amber when the last 24 hours used more than that, the same pace the forecast uses.
+- The per-model weekly bars show their daily budget where the forecast stays quiet; the red "runs out" warning still takes its place when a limit runs out early.
+- The desktop card shows the budget under its weekly ring at medium and large size ("≈ 13% a day").
+- `--dump` prints the budget next to each weekly limit's forecast.
+
+### Changed
+- The session and weekly rings in the panel line up at the top, so a ring with an extra line no longer pushes its neighbour down.
+
 ## 1.5.1 — 2026-12-18
 
 ### Fixed
