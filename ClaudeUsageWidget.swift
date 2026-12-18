@@ -1307,10 +1307,11 @@ final class UsageStore: ObservableObject {
         guard !refreshing else { return }
         refreshing = true
         Task.detached {
-            let local = LocalScanner.scan()
+            // the log scan runs beside the limits fetch: on a first launch it reads 7 days of logs
+            // (10–20 s), and the limits, which take a second, used to wait for it
+            async let scanned = LocalScanner.scan()
             let remote = await RemoteUsage.fetch()
             await MainActor.run {
-                self.local = local
                 switch remote {
                 case .success(let r):
                     diag.notice("limits: \(r.limits.map { "\($0.kind) \(Int($0.percent))%" }.joined(separator: ", "))")
@@ -1322,6 +1323,10 @@ final class UsageStore: ObservableObject {
                     diag.error("limits failed: \(e.message)")
                     self.error = e.message
                 }
+            }
+            let local = await scanned
+            await MainActor.run {
+                self.local = local
                 self.refreshing = false
             }
         }
