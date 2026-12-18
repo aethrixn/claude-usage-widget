@@ -2,6 +2,16 @@
 
 The version lives in `appVersion` at the top of `ClaudeUsageWidget.swift`; `build.sh` copies it into the app. Releases are tagged `vX.Y.Z` on GitHub, and the widget checks once a day whether a newer one is out.
 
+## 1.9.2 — 2026-12-19
+
+### Changed
+- **Fresh limits when you look.** Opening the panel fetches the plan limits again, unless a fetch began less than 45 s ago or is still running, so they're no longer up to 5 minutes old (#50). A rate limit from the API is still waited out.
+- **Terminal names in your language.** The terminal picker in the settings and the *Open in …* button use the terminal app's own name in the widget's language, e.g. *Terminál* in Czech (#56). This needs macOS 15.4 or newer; before that, and for terminals without translated names, the English name stays.
+
+### Fixed
+- The subagent count in a session row (`1/3 ag.`) is translated (#55).
+- French and Portuguese use the plural for a count of 0 (`0 sessions ouvertes`), as the other languages do (#57).
+
 ## 1.9.1 — 2026-12-18
 
 ### Fixed
