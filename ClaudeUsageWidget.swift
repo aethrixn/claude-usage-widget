@@ -4123,7 +4123,10 @@ struct Main {
             let done = DispatchSemaphore(value: 0)
             Task.detached {
                 switch await RemoteUsage.fetch() {
-                case .success(let r): for l in r.limits { print("limit \(l.kind)\t\(l.model ?? "-")\t\(Int(l.percent))%\t\(forecast(l) ?? "no forecast yet")\t\(LimitHistory.window(l).count) samples") }
+                case .success(let r): for l in r.limits {
+                    let budget = dailyBudget(l).map { $0.text() + ($0.over ? " (last 24 h used more)" : "") } ?? "-"
+                    print("limit \(l.kind)\t\(l.model ?? "-")\t\(Int(l.percent))%\t\(forecast(l) ?? "no forecast yet")\tbudget \(budget)\t\(LimitHistory.window(l).count) samples")
+                }
                 case .failure(let e): print("limits ERROR: \(e.message)")
                 }
                 if let r = await UpdateCheck.latest() {
