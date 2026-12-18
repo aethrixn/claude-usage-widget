@@ -206,6 +206,8 @@ enum Lang {
     }
 
     /// The CLDR plural category of a whole number. Languages not listed use one (1) / other.
+    /// One exception to CLDR: French and Portuguese put 0 in `one` there, but a count of nothing reads
+    /// better plural in the UI ("0 sessions ouvertes", "0 processos"), so 0 is `other` for them too.
     static func plural(_ n: Int, _ code: String) -> String {
         let n = abs(n), lang = code.split(separator: "-").first.map(String.init) ?? code
         switch lang {
@@ -213,8 +215,6 @@ enum Lang {
         case "pl": return n == 1 ? "one" : (2...4).contains(n % 10) && !(12...14).contains(n % 100) ? "few" : "many"
         case "ru", "uk", "be":
             return n % 10 == 1 && n % 100 != 11 ? "one" : (2...4).contains(n % 10) && !(12...14).contains(n % 100) ? "few" : "many"
-        case "fr": return n <= 1 ? "one" : "other"
-        case "pt": return code == "pt-PT" ? (n == 1 ? "one" : "other") : n <= 1 ? "one" : "other"
         case "ja", "ko", "zh", "vi", "th", "id", "ms": return "other"
         default: return n == 1 ? "one" : "other"
         }
