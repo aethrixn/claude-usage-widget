@@ -835,6 +835,8 @@ final class UsageStore: ObservableObject {
     @Published var local = LocalStats()
     @Published var updated: Date?
     @Published var error: String?
+    /// The last limits error needs a new Claude Code login (the panel then offers to open a terminal).
+    @Published var needsLogin = false
     @Published var sessions: [SessionInfo] = []
     /// Handoffs in the open sessions' folders, newest first, with the sessions they link.
     @Published var handoffs: [Handoff] = []
@@ -1317,11 +1319,11 @@ final class UsageStore: ObservableObject {
                     diag.notice("limits: \(r.limits.map { "\($0.kind) \(Int($0.percent))%" }.joined(separator: ", "))")
                     LimitHistory.record(r.limits)
                     self.limits = r.limits; self.plan = r.plan
-                    self.updated = Date(); self.error = nil
+                    self.updated = Date(); self.error = nil; self.needsLogin = false
                     self.limitAlerts()
                 case .failure(let e):
                     diag.error("limits failed: \(e.message)")
-                    self.error = e.message
+                    self.error = e.message; self.needsLogin = e.needsLogin
                 }
             }
             let local = await scanned
@@ -1363,6 +1365,7 @@ enum UpdateCheck {
 struct WidgetError: Error {
     let message: String
     var tokenStale = false   // the CLI can fix it by refreshing its token (expired / rejected)
+    var needsLogin = false   // only a new `claude` → /login fixes it
 }
 
 enum RemoteUsage {
@@ -1443,17 +1446,17 @@ enum RemoteUsage {
                                                     "The Keychain isn't answering (maybe an access prompt is waiting). Will try again.")))
         }
         guard let c = login else {
-            return .failure(WidgetError(message: tr("Nenalezen login Claude Code – ", "Claude Code login not found – ") + relogin))
+            return .failure(WidgetError(message: tr("Nenalezen login Claude Code – ", "Claude Code login not found – ") + relogin, needsLogin: true))
         }
         // The desktop app passes its own token to its sessions and doesn't touch the Keychain item,
         // so the CLI login there can end (loginEnded, empty token) while Claude Code keeps working.
         guard let token = c["accessToken"] as? String, !token.isEmpty, c["loginEnded"] == nil else {
-            return .failure(WidgetError(message: tr("Login Claude Code CLI skončil – ", "Claude Code CLI login ended – ") + relogin))
+            return .failure(WidgetError(message: tr("Login Claude Code CLI skončil – ", "Claude Code CLI login ended – ") + relogin, needsLogin: true))
         }
         // refresh a little ahead of expiry, so the next 5-minute tick doesn't hit a dead token
         if let exp = c["expiresAt"] as? Double, exp > 0, exp / 1000 < Date().timeIntervalSince1970 + 300 {
             if exp / 1000 < Date().timeIntervalSince1970 {
-                return .failure(WidgetError(message: tr("Token vypršel – ", "Token expired – ") + relogin, tokenStale: true))
+                return .failure(WidgetError(message: tr("Token vypršel – ", "Token expired – ") + relogin, tokenStale: true, needsLogin: true))
             }
             _ = refreshTokenViaCLI()   // still valid for a few minutes: use it now, the CLI renews it
         }
@@ -1472,7 +1475,7 @@ enum RemoteUsage {
             }
             rateLimitedUntil = nil
             if (resp as? HTTPURLResponse)?.statusCode == 401 {
-                return .failure(WidgetError(message: tr("Token odmítnut (401) – ", "Token rejected (401) – ") + relogin, tokenStale: true))
+                return .failure(WidgetError(message: tr("Token odmítnut (401) – ", "Token rejected (401) – ") + relogin, tokenStale: true, needsLogin: true))
             }
             guard (resp as? HTTPURLResponse)?.statusCode == 200,
                   let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -1929,6 +1932,47 @@ struct UpdateBanner: View {
         }
         .padding(8)
         .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// No limits yet and the fetch failed: what is wrong, what to do, and buttons for it. The usual first
+/// run of someone who installed the app without being logged in to the Claude Code CLI.
+struct NoLimits: View {
+    @ObservedObject var store: UsageStore
+    let error: String
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: store.needsLogin ? "person.crop.circle.badge.exclamationmark" : "exclamationmark.triangle")
+                .font(.system(size: 26)).foregroundStyle(usageColor(0))
+            Text(store.needsLogin ? tr("Limity potřebují login Claude Code", "Plan limits need your Claude Code login")
+                                  : tr("Limity se nepodařilo načíst", "Couldn't load the plan limits"))
+                .font(.system(size: 13, weight: .semibold))
+            Text(store.needsLogin
+                 ? LocalizedStringKey(tr("V Terminálu spusť `claude`, zadej `/login` a pak dej Zkusit znovu. Sessions, spotřeba a paměť níže fungují i bez něj.",
+                      "Run `claude` in Terminal, type `/login`, then Try again. Sessions, usage and memory below work without it."))
+                 : LocalizedStringKey(stringLiteral: error))
+                .font(.system(size: 11)).opacity(0.7).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            LimitsHelp(store: store)
+        }
+        .frame(maxWidth: .infinity, minHeight: 120)
+        .padding(.vertical, 6)
+    }
+}
+
+/// Open a terminal (to log in) and try the fetch again.
+struct LimitsHelp: View {
+    @ObservedObject var store: UsageStore
+    var body: some View {
+        HStack(spacing: 8) {
+            if store.needsLogin {
+                Button(tr("Otevřít \(store.terminalName)", "Open \(store.terminalName)")) {
+                    store.openTerminal(at: FileManager.default.homeDirectoryForCurrentUser.path)
+                }
+                .buttonStyle(.borderedProminent).tint(usageColor(0))
+            }
+            Button(tr("Zkusit znovu", "Try again")) { store.refresh() }.buttonStyle(.bordered)
+        }
+        .controlSize(.small)
     }
 }
 
@@ -3531,11 +3575,18 @@ struct WidgetView: View {
                 SettingsView(store: store, popover: popover)
             } else {
             if rings.isEmpty {
-                Text(store.error ?? tr("Načítám…", "Loading…")).font(.system(size: 12)).opacity(0.7)
-                    .frame(maxWidth: .infinity, minHeight: 120)
+                if let e = store.error {
+                    NoLimits(store: store, error: e)
+                } else {
+                    Text(tr("Načítám…", "Loading…")).font(.system(size: 12)).opacity(0.7)
+                        .frame(maxWidth: .infinity, minHeight: 120)
+                }
             } else {
                 HStack(spacing: 8) { ForEach(rings) { Ring(item: $0, showForecast: store.error == nil) } }.opacity(store.error == nil ? 1 : 0.4)
-                if let e = store.error { StaleBanner(error: e, updated: store.updated) }
+                if let e = store.error {
+                    StaleBanner(error: e, updated: store.updated)
+                    if store.needsLogin { LimitsHelp(store: store) }
+                }
             }
 
             // the sections in the user's order; a section with nothing to show takes no place
