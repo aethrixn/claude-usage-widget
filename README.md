@@ -29,6 +29,7 @@ The menu bar icon shows the current 5-hour session limit in % and the number of 
 ## Features
 
 - 📊 **Plan limits**: the 5-hour session, the weekly limit and per-model weekly limits, with reset times. Under each ring a forecast says whether that limit lasts until its reset at your current pace or when it runs out (weekly limits use the pace of the last 24 hours); per-model bars warn only when they run out early.
+- 📅 **Daily budget**: under the weekly ring (and on each per-model bar) how much of that limit you can use a day so it lasts until the reset, e.g. *≈ 13% a day to last*. In the warning color when the last 24 hours used more.
 - 📉 **The week so far**: a small chart of the weekly limit since its reset against an even pace.
 - 📈 **Claude Code today and over 7 days**: tokens (including cache), output tokens, replies and sessions, plus a 7-day sparkline.
 - 🗂️ **Usage by project and model**: where the tokens of the last 7 days went, per project (the folder Claude Code ran in, worktrees counted with their repository) or per model.
@@ -102,6 +103,7 @@ Quit with the power button in the panel (desktop mode: right-click → *Quit wid
 ## Using it
 
 - **Panel**: click the ✳ icon or press **⌃⌥U**. Header buttons: refresh, settings, notifications on/off, CZ / EN, quit.
+- **Reading the weekly limit**: the ring is what you used, the red line under it (if any) is when it runs out at the pace of the last 24 hours, and *≈ 13% a day to last* is what is left divided by the days to the reset (62 % left, 4.6 days → about 13 % a day). It is amber when the last 24 hours used more than that, which is the same pace that makes the forecast say the limit runs out early. In the last day before the reset it says what is left instead, e.g. *62% left until reset*. The desktop card shows it at medium and large size as *≈ 13% a day*.
 - **Settings** (the gear, or right-click → *Settings…*):
   - *Menu bar*: the session limit, the weekly limit, both (`27 · 38%`) or just the icon, and the number of working sessions (●2) on or off. The preview above shows what you'll get. Warnings (▲ memory, ⚠︎ limit) show in every mode.
   - *Panel*: the sections under the limit rings, in the order the panel shows them. Drag a row by its ☰ handle to move it (or right-click it → *Move up*, *Move down*, *Move to top*, *Move to bottom*) and switch off what you don't need: week progress, limits per model, Claude Code today, projects and models, tips, sessions, Mac memory. The rings always stay on top.
@@ -126,7 +128,7 @@ Quit with the power button in the panel (desktop mode: right-click → *Quit wid
 <br>
 
 - `--desktop`: the whole panel as a floating glass card on the desktop instead of the menu bar icon. Drag to move; the position is remembered.
-- `--dump`: print what the widget sees to the terminal, for debugging: sessions, Claude Code usage, memory, *Open at login*, the shortcut, and each plan limit with its forecast (or the error).
+- `--dump`: print what the widget sees to the terminal, for debugging: sessions, Claude Code usage, memory, *Open at login*, the shortcut, and each plan limit with its forecast and daily budget (or the error).
 - `--version`: print the version.
 - `--open-at-login on|off|status`: the panel's *Open at login* switch, for scripts. Exits 2 when macOS wants approval in Login Items.
 - `--demo`: the panel and the desktop card with made-up data, for screenshots. Nothing is read from your Mac or sent anywhere, and refresh does nothing. Add `--en` for English this run only (the saved language stays).
