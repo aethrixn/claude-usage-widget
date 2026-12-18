@@ -1986,7 +1986,7 @@ struct SessionsSection: View {
                     Text(tr("\(store.sessions.count) otevřených · \(busy) aktivních", "\(store.sessions.count) open · \(busy) active")).font(.system(size: 10.5)).opacity(0.75)
                     if let top = store.sessions.map(\.contextPercent).max(), top >= 1 {
                         Text(tr("· max kontext \(Int(top)) %", "· max context \(Int(top))%")).font(.system(size: 10.5))
-                            .foregroundStyle(top >= 85 ? Color.red : top >= 70 ? Color.orange : Color.primary.opacity(0.75))
+                            .foregroundStyle(top >= ContextWarn.second ? Color.red : top >= ContextWarn.first ? Color.orange : Color.primary.opacity(0.75))
                     }
                     Spacer()
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).opacity(0.4)
