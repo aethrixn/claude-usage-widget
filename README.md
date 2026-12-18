@@ -16,7 +16,7 @@
 
 </div>
 
-- **Know before you hit a limit.** Your 5-hour and weekly limits sit in the menu bar, with a forecast of whether they last until the reset at your current pace, and a notification before you run out.
+- **Know before you hit a limit.** Your 5-hour and weekly limits sit in the menu bar and on a desktop card, with a forecast of whether they last until the reset at your current pace, and a notification before you run out.
 - **See what Claude Code is doing.** Open sessions with their status and context fill, a nudge to [hand off](#handoffs) or `/compact` before the context runs out, and where this week's tokens went, by project and model.
 - **Nothing to set up.** It uses the Claude Code login you already have: no API key, no extra account, nothing to host. [Paste one line into Claude Code](#let-claude-install-it) and it installs itself.
 
@@ -78,7 +78,7 @@ No developer tools needed. The download is built for Apple silicon; on an Intel 
 
 1. From the [latest release](https://github.com/jandolecekk/claude-usage-widget/releases/latest), download `ClaudeUsage-<version>.zip` and double-click it to unzip.
 2. Move `ClaudeUsage.app` to `Applications` in your home folder (`~/Applications`; Finder → Go → Home, create the folder if it isn't there).
-3. Open it. The first time, macOS blocks it (see below). Once it runs, look for ✳ in the menu bar; *Open at login* is a switch in the settings (the gear in the panel).
+3. Open it. The first time, macOS blocks it (see below). Once it runs, look for ✳ in the menu bar and the [desktop card](#using-it) on your desktop; *Open at login* is a switch in the settings (the gear in the panel).
 
 **Why macOS blocks it the first time.** The app is signed, but not notarized by Apple (that needs a paid Apple developer account), so on first launch macOS says it can't verify that the app is free of malware. To open it anyway:
 
