@@ -2565,7 +2565,7 @@ struct DeskSessions: View {
             }
             ForEach(list.prefix(shown)) { DeskSessionRow(s: $0) }
             if list.count > shown {
-                Text(tr("+ \(list.count - shown) dalších v panelu", "+ \(list.count - shown) more in the panel"))
+                Text(tr("+ " + csCount(list.count - shown, "další", "další", "dalších") + " v panelu", "+ \(list.count - shown) more in the panel"))
                     .font(.system(size: 9.5)).opacity(0.5)
             }
         }
@@ -2602,8 +2602,7 @@ struct DeskSessionRow: View {
         .background(hot ? warn.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(hot ? warn.opacity(0.45) : .clear, lineWidth: 0.5))
         .padding(.horizontal, hot ? -6 : 0)
-        .help(hot ? tr("Kontext \(Int(s.contextPercent)) % – na nový úkol nová session, jinak /compact",
-                       "Context \(Int(s.contextPercent))% – new task, new session; otherwise /compact") : s.folder)
+        .help(hot ? tr("Kontext \(Int(s.contextPercent)) %. ", "Context \(Int(s.contextPercent))%. ") + contextAdvice(s) : s.folder)
     }
 }
 
