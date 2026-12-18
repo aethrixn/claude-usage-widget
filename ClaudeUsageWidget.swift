@@ -1199,8 +1199,8 @@ final class UsageStore: ObservableObject {
             var t = tr("Paměť pod tlakem (\(mem.pressureText), swap \(gb(mem.swap))).", "Memory under pressure (\(mem.pressureText), swap \(gb(mem.swap))).")
             if let top = mem.apps.first { t += tr(" Nejvíc: \(top.id) \(gb(top.bytes)).", " Top: \(top.id) \(gb(top.bytes)).") }
             if idleBytes > 300_000_000 {
-                t += tr(" \(idleCC.count) session nečinných přes 1 h drží \(gb(idleBytes)) – zavři je.",
-                        " \(idleCC.count) sessions idle for over 1 h hold \(gb(idleBytes)) – close them.")
+                t += tr(" " + csCount(idleCC.count, "session nečinná", "session nečinné", "session nečinných") + " přes 1 h drží \(gb(idleBytes)) – zavři je.",
+                        " \(idleCC.count) \(idleCC.count == 1 ? "session" : "sessions") idle for over 1 h hold \(gb(idleBytes)) – close them.")
             }
             out.append(Tip(id: "mem", icon: "memorychip", text: t, urgent: mem.pressure >= 4))
         }
@@ -1744,6 +1744,11 @@ extension UsageStore {
 
 func capFirst(_ s: String) -> String { s.prefix(1).uppercased() + s.dropFirst() }
 
+/// A count with its Czech noun form: 1 → `one`, 2–4 → `few`, 0 and 5+ → `many` ("1 otevřená", "3 otevřené", "5 otevřených").
+func csCount(_ n: Int, _ one: String, _ few: String, _ many: String) -> String {
+    "\(n) " + (n == 1 ? one : (2...4).contains(n) ? few : many)
+}
+
 func duration(_ secs: TimeInterval) -> String {
     let t = Int(max(0, secs))
     if t < 60 { return "\(t) s" }
@@ -2182,7 +2187,7 @@ struct MemorySection: View {
                     }
                 }
                 HStack {
-                    Text(m.unreadable > 0 ? tr("\(m.unreadable) systémových procesů (root) nelze přečíst", "\(m.unreadable) system processes (root) can't be read") : "").font(.system(size: 9)).opacity(0.4)
+                    Text(m.unreadable > 0 ? tr(csCount(m.unreadable, "systémový proces", "systémové procesy", "systémových procesů") + " (root) nelze přečíst", "\(m.unreadable) system processes (root) can't be read") : "").font(.system(size: 9)).opacity(0.4)
                     Spacer()
                     Button(tr("Monitor aktivity", "Activity Monitor")) {
                         NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
@@ -2710,7 +2715,7 @@ struct SessionRow: View {
                     } else {
                         ForEach(s.subagents.prefix(8)) { SubagentRow(a: $0) }
                         if s.subagents.count > 8 {
-                            Text(tr("+ \(s.subagents.count - 8) dalších", "+ \(s.subagents.count - 8) more")).font(.system(size: 9.5)).opacity(0.45)
+                            Text(tr("+ " + csCount(s.subagents.count - 8, "další", "další", "dalších"), "+ \(s.subagents.count - 8) more")).font(.system(size: 9.5)).opacity(0.45)
                         }
                     }
                     HStack(spacing: 12) {
@@ -2781,7 +2786,8 @@ struct SessionsSection: View {
             Button { withAnimation(.snappy) { store.sessionsOpen.toggle() } } label: {
                 HStack {
                     Text("SESSIONS").font(.system(size: 9.5, weight: .semibold)).kerning(0.8).opacity(0.55)
-                    Text(tr("\(store.sessions.count) otevřených · \(busy) aktivních", "\(store.sessions.count) open · \(busy) active")).font(.system(size: 10.5)).opacity(0.75)
+                    Text(tr(csCount(store.sessions.count, "otevřená", "otevřené", "otevřených") + " · " + csCount(busy, "aktivní", "aktivní", "aktivních"),
+                            "\(store.sessions.count) open · \(busy) active")).font(.system(size: 10.5)).opacity(0.75)
                     if let top = store.sessions.map(\.contextPercent).max(), top >= 1 {
                         Text(tr("· max kontext \(Int(top)) %", "· max context \(Int(top))%")).font(.system(size: 10.5))
                             .foregroundStyle(top >= ContextWarn.second ? Color.red : top >= ContextWarn.first ? Color.orange : Color.primary.opacity(0.75))
