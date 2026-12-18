@@ -9,6 +9,29 @@ The version lives in `appVersion` at the top of `ClaudeUsageWidget.swift`; `buil
 - The widget writes the last fetched limits to `~/Library/Application Support/ClaudeUsage/limits.json` after each fetch. `--statusline` reads only that file (about 15 ms, no API call), so it needs the widget running; limits older than 15 minutes show dim with their age, a missing cache shows `limits ?`.
 - `--dump` reports the age of that cache.
 
+## 1.7.0 — 2026-12-18
+
+### New
+- **Daily budget** for weekly limits: under the weekly ring, how much of the limit you can use a day so it lasts until the reset (what is left divided by the days to the reset, e.g. "≈ 13% a day to last", CZ „≈ 13 % denně do resetu“). Under a day before the reset it says what is left instead ("62% left until reset"). It turns amber when the last 24 hours used more than that, the same pace the forecast uses.
+- The per-model weekly bars show their daily budget where the forecast stays quiet; the red "runs out" warning still takes its place when a limit runs out early.
+- The desktop card shows the budget under its weekly ring at medium and large size ("≈ 13% a day").
+- `--dump` prints the budget next to each weekly limit's forecast.
+
+### Changed
+- The session and weekly rings in the panel line up at the top, so a ring with an extra line no longer pushes its neighbour down.
+
+## 1.6.0 — 2026-12-18
+
+### New
+- **Runs on macOS 15 (Sequoia)**, not only on macOS 26 (Tahoe). One build runs on both: on macOS 26 the desktop card and the `--desktop` panel keep their Liquid Glass; on macOS 15 they get a dark translucent background with a thin light edge, so the white text stays readable. `install.sh` and the install skill accept macOS 15, and the downloadable zip runs there too.
+- CI runs the app built on macOS 26 on a macOS 15 runner as well (`--version`, `--dump` and the demo).
+
+## 1.5.2 — 2026-12-18
+
+### Changed
+- Small text is larger and easier to read on the glass: session sub-lines, context bar labels, handoff lines, subagent rows, section titles, the memory legend and the footer in the panel, the reset, forecast and status labels on the desktop card, and the notes in the settings go from 9–9.5 pt to 10 pt, and the faintest of it is less faint. Nothing new gets cut off: the subagent name takes the room the numbers leave, the handoff advice keeps its full `/session-handoff` button, and the sessions header still fits "4 otevřené · 2 aktivní" in Czech.
+- The README image shows the top of the panel with the handoff lines next to the desktop card; the settings and desktop card images are re-rendered with the new text.
+
 ## 1.5.1 — 2026-12-18
 
 ### Fixed

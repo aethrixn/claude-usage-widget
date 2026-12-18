@@ -31,7 +31,7 @@ It checks macOS and Swift, builds, quits any running copy of the widget (also on
 
 | Output | What to do |
 |---|---|
-| `macOS 26 (Tahoe) or newer is needed` | Stop. Tell the user the widget needs macOS 26; nothing was installed. |
+| `macOS 15 (Sequoia) or newer is needed` | Stop. Tell the user the widget needs macOS 15 or newer; nothing was installed. |
 | `The Swift toolchain is missing` | Ask the user to run `xcode-select --install` and finish the dialog it opens (you can't click it for them), then run `./install.sh` again. If they'd rather not install the tools, point them to the zip on https://github.com/jandolecekk/claude-usage-widget/releases/latest and the README's *Download the app* steps (Apple silicon only; macOS asks once to allow it in Privacy & Security). |
 | `Build failed` | Run `./build.sh` to see the compiler error and report it; don't edit the source to make it build. |
 | The widget runs but its panel doesn't open, or it stops responding | Read its log with `tail -80 ~/Library/Logs/ClaudeUsage/widget.log` and report what it says (stalls, a stuck panel, a panel that did not appear, fetch errors, screen changes). Versions before 1.2.0 log only to the unified log: `/usr/bin/log show --last 2h --info --predicate 'subsystem == "com.jandolecek.claude-usage"'`, which may fail with "Operation not permitted". Restart it with `pkill -f ClaudeUsage.app/Contents/MacOS/ClaudeUsage && open ~/Applications/ClaudeUsage.app`. |
