@@ -709,6 +709,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let c = UNUserNotificationCenter.current()
         c.delegate = self
         c.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        copyTitles = Set(([HandoffSupport.command(cwd: home), "/compact"].compactMap { $0 }.map { tr("Zkopírovat \($0)", "Copy \($0)") })
+                         + [tr("Zkopírovat pokyn", "Copy the prompt")])
         registerCategories()
     }
 
@@ -740,7 +743,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     /// Clicking a notification, or its "Show the session" button: open the panel on that session.
     var onShowSession: (@MainActor (String?) -> Void)?
-    private var copyTitles: Set<String> = []   // copy-button titles with a registered category
+    /// Copy-button titles with a registered category. The usual ones are registered at launch, because
+    /// registering is asynchronous and a notification posted right after a new one may come without buttons.
+    private var copyTitles: Set<String> = []
 
     /// Categories give a notification its buttons. One per command, so the button can name it.
     private func registerCategories() {
@@ -757,16 +762,19 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         if inBundle {
             let c = UNMutableNotificationContent()
             c.title = title; c.body = body; c.sound = .default
+            var wait: TimeInterval = 0
             if let copy {
                 let t = copyTitle ?? tr("Zkopírovat \(copy)", "Copy \(copy)")
-                if !copyTitles.contains(t) { copyTitles.insert(t); registerCategories() }
+                if !copyTitles.contains(t) { copyTitles.insert(t); registerCategories(); wait = 1 }
                 c.categoryIdentifier = "copy:" + t
                 c.userInfo["copy"] = copy
             } else if session != nil {
                 c.categoryIdentifier = "session"
             }
             if let session { c.userInfo["session"] = session }
-            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil))
+            UNUserNotificationCenter.current().add(UNNotificationRequest(
+                identifier: UUID().uuidString, content: c,
+                trigger: wait > 0 ? UNTimeIntervalNotificationTrigger(timeInterval: wait, repeats: false) : nil))
         } else {
             let esc = { (x: String) in x.replacingOccurrences(of: "\\", with: "").replacingOccurrences(of: "\"", with: "'") }
             let p = Process()
