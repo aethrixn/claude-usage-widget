@@ -2,6 +2,25 @@
 
 The version lives in `appVersion` at the top of `ClaudeUsageWidget.swift`; `build.sh` copies it into the app. Releases are tagged `vX.Y.Z` on GitHub, and the widget checks once a day whether a newer one is out.
 
+## 1.5.1 — 2026-12-18
+
+### Fixed
+- The limits no longer wait for the log scan. A first launch reads 7 days of Claude Code logs (10–20 s), and the rings said *Loading…* the whole time; the scan now runs beside the limits fetch.
+- Czech counts use the right plural form ("4 otevřené · 2 aktivní", not "4 otevřených · 2 aktivních"), also in the memory tip, the subagent list and the desktop card.
+- The sessions and memory headers stay on one line at the panel's width; the memory total reads "21.0 / 32 GB", and swap moves under the legend when the row is too narrow.
+- A session's PID shows without a thousands separator ("PID 42942").
+- A Max plan is named "Max 5x" instead of "Max · Max 5x".
+- The desktop card gives a full session the same advice as the panel (hand off with your handoff skill, else `/compact`).
+- The settings note for context warnings said "once per session"; they come again after `/compact`.
+
+### Changed
+- Without a Claude Code login the panel says what is missing and what to do, with *Open Terminal* and *Try again* buttons, instead of one error sentence.
+- No open sessions reads "No open Claude Code sessions" instead of an expandable "0 open · 0 active".
+- A failed fetch says Anthropic can't be reached and when the widget tries again, instead of just "Offline".
+- The footer says "Mostly Opus 5.5 today" instead of a bare model name.
+- The limits are fetched a few seconds after the Mac wakes, not up to 5 minutes later.
+- VoiceOver reads the header buttons, the settings switches and the limit rings by name.
+
 ## 1.5.0 — 2026-12-18
 
 ### New
