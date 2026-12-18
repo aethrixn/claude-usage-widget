@@ -2799,9 +2799,18 @@ struct NotificationSettings: View {
                 // shown even with the notification off: the same two values drive the tip and the bar colours
                 detail {
                     Text(tr("Při", "At")).opacity(0.6)
-                    percentMenu("ctxWarn1", 70, [40, 50, 60, 70, 75, 80])
+                    Picker("", selection: store.notifSetting({ Int(ContextWarn.first) }, { v in
+                        UserDefaults.standard.set(v, forKey: "ctxWarn1")
+                        if Int(ContextWarn.second) <= v || (UserDefaults.standard.object(forKey: "ctxWarn2") as? Int ?? 85) <= v {
+                            UserDefaults.standard.set([60, 70, 80, 85, 90, 95].first { $0 > v } ?? 95, forKey: "ctxWarn2")
+                        }
+                    })) {
+                        ForEach([40, 50, 60, 70, 75, 80], id: \.self) { Text("\($0) %").tag($0) }
+                    }.pickerStyle(.menu).labelsHidden().controlSize(.mini).fixedSize()
                     Text(tr("a znovu při", "and again at")).opacity(0.6)
-                    percentMenu("ctxWarn2", 85, [60, 70, 80, 85, 90, 95])
+                    Picker("", selection: store.intDefault("ctxWarn2", 85)) {
+                        ForEach([60, 70, 80, 85, 90, 95].filter { Double($0) > ContextWarn.first }, id: \.self) { Text("\($0) %").tag($0) }
+                    }.pickerStyle(.menu).labelsHidden().controlSize(.mini).fixedSize()
                     Spacer()
                 }
                 RowDivider()
