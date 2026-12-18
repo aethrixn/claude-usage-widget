@@ -3123,6 +3123,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         guard store.desktopCard, !store.deskParts.isEmpty else { cardWindow?.orderOut(nil); return }
         if cardWindow == nil {
             let host = NSHostingView(rootView: DesktopCard(store: store))
+            // only syncDesktopCard sizes the window, keeping its top-left corner: left to itself the
+            // hosting view resizes it from the bottom, also while hidden, and the card creeps up
+            host.sizingOptions = [.intrinsicContentSize]
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 270, height: 260), styleMask: [.borderless], backing: .buffered, defer: false)
             w.contentView = host
             w.isOpaque = false
