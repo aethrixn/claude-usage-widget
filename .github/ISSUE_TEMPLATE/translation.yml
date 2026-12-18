@@ -1,0 +1,21 @@
+name: Translation
+description: A new language, or a wrong or awkward text in an existing one
+labels: [translation]
+body:
+  - type: input
+    id: language
+    attributes:
+      label: Language
+      placeholder: "German (de)"
+    validations:
+      required: true
+  - type: textarea
+    id: texts
+    attributes:
+      label: Texts
+      description: For a fix, the current text, where it shows and what it should say. For a new language, whether you'd like to translate it yourself.
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: "Pull requests are welcome too: every language is one file in `Localizations/`, see [Localizations/README.md](https://github.com/jandolecekk/claude-usage-widget/blob/clean/Localizations/README.md)."

@@ -1,0 +1,32 @@
+name: Bug report
+description: Something in the widget doesn't work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you saw instead. A screenshot helps.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Widget version
+      description: In the settings, or run `ClaudeUsage --version`.
+      placeholder: "1.9.1"
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      placeholder: "macOS 26.1"
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log (optional)
+      description: The last lines of `~/Library/Logs/ClaudeUsage/widget.log`. It holds no tokens or session names.
+      render: text
