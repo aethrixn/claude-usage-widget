@@ -7,12 +7,13 @@ description: Install, update or uninstall the Claude usage menu bar widget on th
 
 You are setting up a small macOS menu bar app that shows Claude plan limits, Claude Code sessions and Mac memory. Everything runs locally; nothing needs `sudo`.
 
-This skill builds the app from source, which keeps updates to `git pull && ./install.sh`. Each GitHub release also has a ready-built `ClaudeUsage-<version>.zip` for people who don't want developer tools; it is meant to be downloaded and opened by the user (README → *Download the app*), so offer it only where a step below says so.
+This skill builds the app from source, which keeps updates to `git pull && ./install.sh`. Each GitHub release also has a ready-built `ClaudeUsage-<version>.zip` for people who don't want developer tools; it is meant to be downloaded and opened by the user (README → *Or download the app*), so offer it only where a step below says so.
 
 ## 1. Get the code
 
 - If the current folder has `install.sh` and `ClaudeUsageWidget.swift`, you are in the repository: run `git pull --ff-only` to update it.
 - Otherwise clone it: `git clone https://github.com/jandolecekk/claude-usage-widget.git ~/claude-usage-widget` and work in that folder. If that folder already exists, `git pull --ff-only` in it instead.
+- If `git` doesn't run (macOS offers to install the command line developer tools, or it prints `No developer tools were found` or `xcrun: error: invalid active developer path`), the Mac has no working developer tools yet. The build needs them too: ask the user to run `xcode-select --install` and finish the dialog it opens (you can't click it for them), then clone again. If they'd rather not, see the `The Swift toolchain is missing` row in step 4.
 
 ## 2. Ask one question
 
@@ -24,7 +25,7 @@ Ask the user whether the widget should open at login (recommended: yes). Don't a
 ./install.sh --open-at-login   # or ./install.sh if they said no
 ```
 
-It checks macOS and Swift, builds, installs `~/Applications/ClaudeUsage.app` (replacing an older copy and keeping Open at login on if it was), removes an old LaunchAgent, turns on Open at login, checks the Claude Code login and starts the app. The `Installed …` line names the version. Lines start with ✓ (done), ! (needs the user) or ✗ (stopped).
+It checks macOS and Swift, builds, quits any running copy of the widget (also one started from a repository folder or with `--demo`), installs `~/Applications/ClaudeUsage.app` (replacing an older copy and keeping Open at login on if it was), removes an old LaunchAgent, turns on Open at login, checks the Claude Code login and starts the app. The `Installed …` line names the version. Lines start with ✓ (done), ! (needs the user) or ✗ (stopped).
 
 ## 4. If something fails
 
