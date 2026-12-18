@@ -147,11 +147,25 @@ struct SessionInfo: Identifiable {
     let startedAt: Date, updatedAt: Date
     var subagents: [SubagentInfo]
     var context = ContextInfo()
+    /// Where it runs: "cli", "claude-desktop", ... (`entrypoint` in the session file).
+    var entrypoint = ""
+    /// The slash command of a handoff skill this session can use (e.g. /session-handoff), if one is installed.
+    var handoffCommand: String?
+    var isDesktop: Bool { entrypoint.contains("desktop") }
 
     var contextPercent: Double { context.limit > 0 ? Double(context.tokens) / Double(context.limit) * 100 : 0 }
+    /// 0 below the first context warning, 1 from the first, 2 from the second.
+    var contextLevel: Int { contextPercent >= ContextWarn.second ? 2 : contextPercent >= ContextWarn.first ? 1 : 0 }
     var idleFor: TimeInterval { status == "idle" ? Date().timeIntervalSince(updatedAt) : 0 }
     /// Prompt cache has expired, so the next message re-reads the whole context at full price.
     var cacheExpired: Bool { status == "idle" && context.tokens > 0 && idleFor > context.cacheTTL }
+}
+
+/// The two context warnings in % of the window, shared by the notification, the tip and the bar colours
+/// (defaults keys "ctxWarn1" / "ctxWarn2").
+enum ContextWarn {
+    static var first: Double { Double(UserDefaults.standard.object(forKey: "ctxWarn1") as? Int ?? 70) }
+    static var second: Double { max(first + 1, Double(UserDefaults.standard.object(forKey: "ctxWarn2") as? Int ?? 85)) }
 }
 
 struct ContextInfo {
@@ -161,10 +175,265 @@ struct ContextInfo {
     var cacheTTL: TimeInterval = 300
 }
 
-/// Context window per model. Not stored in the logs: 1M is what Claude Code uses for the 5.x Opus/Fable/Sonnet
-/// models here (sessions reached 966k, auto-compact fired at 976k); Haiku stays at 200k.
+/// Context window per model. Not stored in the logs. An `autoCompactWindow` set for the model in
+/// `~/.claude/settings.json` (`modelSettings`) wins; otherwise 1M, what Claude Code uses for the 5.x
+/// Opus/Fable/Sonnet models (sessions reached 966k, auto-compact fired at 976k), and 200k for Haiku.
 func contextLimit(for model: String) -> Int {
-    model.contains("haiku") ? 200_000 : 1_000_000
+    if let w = ClaudeSettings.autoCompactWindow(for: model) { return w }
+    return model.contains("haiku") ? 200_000 : 1_000_000
+}
+
+/// Handing a full session over to a fresh one. A handoff skill (a skill whose folder name contains
+/// "handoff", e.g. session-handoff) writes the state to `.claude/handoffs/*.md`; a new session reads it.
+enum HandoffSupport {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var cache: [String: (Date, String?)] = [:]   // cwd → (checked, command)
+
+    /// `/<skill>` for a handoff skill in the project (`<cwd>/.claude/skills`) or the user's
+    /// `~/.claude/skills`; nil when none is installed. Checked at most once a minute per folder.
+    static func command(cwd: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        if let c = cache[cwd], Date().timeIntervalSince(c.0) < 60 { return c.1 }
+        let fm = FileManager.default
+        let dirs = [URL(fileURLWithPath: cwd).appendingPathComponent(".claude/skills"),
+                    fm.homeDirectoryForCurrentUser.appendingPathComponent(".claude/skills")]
+        var found: String?
+        for d in dirs where found == nil {
+            let names = ((try? fm.contentsOfDirectory(atPath: d.path)) ?? [])
+                .filter { $0.lowercased().contains("handoff") && fm.fileExists(atPath: d.appendingPathComponent("\($0)/SKILL.md").path) }
+            found = names.first { $0 == "session-handoff" } ?? names.first { $0 == "handoff" } ?? names.sorted().first
+        }
+        let cmd = found.map { "/" + $0 }
+        cache[cwd] = (Date(), cmd)
+        return cmd
+    }
+}
+
+/// A handoff file and the sessions on both sides of it: the one that wrote it and the one that continued.
+struct Handoff: Identifiable, Equatable {
+    let id: String          // the file's absolute path
+    let title: String
+    let created: Date
+    let cwd: String
+    /// Written to the end: no template placeholders left and unchanged for a while.
+    var ready = true
+    var source: String?, sourceName: String?   // session id and name of the session that wrote it
+    var next: String?, nextName: String?       // ... and of the first other session that picked it up
+    var fileName: String { (id as NSString).lastPathComponent }
+}
+
+/// Finds handoffs in the folders of open sessions (`<cwd>/.claude/handoffs/*.md`, last 7 days) and links
+/// them to sessions through the transcripts, by the file's full path:
+/// - the session that mentions it first wrote it (the skill prints the path it created);
+/// - the first other session that names it in a prompt or opens it with a tool continues the work.
+///   Tool output doesn't count there: listing the handoffs folder or another handoff's "most recent"
+///   line names files without picking them up.
+/// Each transcript is read once in chunks, then only what is appended, so busy sessions cost little.
+enum HandoffScanner {
+    private struct Mention { var first: Date; var picked: Date? }
+    private struct Entry {
+        var mtime: Date
+        var link: Handoff
+        var read: [String: UInt64] = [:]          // transcript path → bytes already searched
+        var mentions: [String: Mention] = [:]     // session id → its mentions
+    }
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var entries: [String: Entry] = [:]
+    nonisolated(unsafe) private static var names: [String: (Date, String)] = [:]   // transcript path → (mtime, title)
+    private static let iso: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f
+    }()
+    /// How long a handoff must stay unchanged before it counts as written.
+    static let settle: TimeInterval = 45
+
+    static func scan(_ sessions: [SessionInfo], now: Date = Date()) -> [Handoff] {
+        lock.lock(); defer { lock.unlock() }
+        let fm = FileManager.default
+        let projects = fm.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects")
+        let live = Dictionary(sessions.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        var out: [Handoff] = []
+        for cwd in Set(sessions.map(\.cwd)) {
+            let dir = URL(fileURLWithPath: cwd).appendingPathComponent(".claude/handoffs")
+            let files = ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
+                .filter { $0.pathExtension == "md" }
+                .compactMap { u -> (URL, Date)? in
+                    guard let m = try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                          now.timeIntervalSince(m) < 7 * 86400 else { return nil }
+                    return (u, m)
+                }
+                .sorted { $0.1 > $1.1 }.prefix(10)
+            let transcripts = ((try? fm.contentsOfDirectory(at: projects.appendingPathComponent(SessionScanner.projectDir(for: cwd)),
+                                                            includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
+                .filter { $0.pathExtension == "jsonl" }
+            for (url, mtime) in files {
+                var e = entries[url.path] ?? Entry(mtime: .distantPast, link: Handoff(id: url.path, title: "", created: created(url, mtime), cwd: cwd))
+                if e.mtime != mtime {   // new or changed: read its title and whether it is still a template
+                    let (title, template) = read(url)
+                    e.mtime = mtime
+                    e.link = Handoff(id: url.path, title: title, created: e.link.created, cwd: cwd, ready: !template,
+                                     source: e.link.source, sourceName: e.link.sourceName, next: e.link.next, nextName: e.link.nextName)
+                }
+                var h = e.link
+                if h.next == nil { link(&e, transcripts); h = e.link }
+                h.ready = e.link.ready && now.timeIntervalSince(mtime) >= settle
+                h.sourceName = h.source.map { live[$0] ?? name(of: projects, cwd, $0) }
+                h.nextName = h.next.map { live[$0] ?? name(of: projects, cwd, $0) }
+                entries[url.path] = e
+                out.append(h)
+            }
+        }
+        // keep what was read for handoffs that still exist, also while no session is open in their folder
+        entries = entries.filter { now.timeIntervalSince($0.value.mtime) < 7 * 86400 && fm.fileExists(atPath: $0.key) }
+        let keep = Set(entries.values.flatMap(\.read.keys))
+        names = names.filter { keep.contains($0.key) }
+        return out.sorted { $0.created > $1.created }
+    }
+
+    /// Searches what is new in each transcript written since the handoff for its full path.
+    private static func link(_ e: inout Entry, _ transcripts: [URL]) {
+        let needle = Data(e.link.id.utf8)
+        for t in transcripts {
+            guard let m = try? t.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                  m >= e.link.created.addingTimeInterval(-120) else { continue }
+            let sid = t.deletingPathExtension().lastPathComponent
+            guard e.mentions[sid]?.picked == nil, let h = try? FileHandle(forReadingFrom: t) else { continue }
+            defer { try? h.close() }
+            let size = (try? h.seekToEnd()) ?? 0
+            var from = e.read[t.path] ?? 0
+            if size < from { from = 0; e.mentions[sid] = nil }   // rewritten or shorter: start over
+            var chunk = 4 << 20
+            while from < size {
+                try? h.seek(toOffset: from)
+                guard let data = try? h.read(upToCount: chunk), !data.isEmpty else { break }
+                guard let lastNL = data.lastIndex(of: 0x0A) else {
+                    // one line longer than the chunk (a big tool result): read more of it, up to 64 MB
+                    if data.count == chunk, chunk < 64 << 20 { chunk *= 2; continue }
+                    break   // the last line isn't finished yet: read it next time
+                }
+                let lines = data[data.startIndex...lastNL]
+                from += UInt64(lines.count)
+                var at = lines.startIndex
+                while let r = lines[at...].range(of: needle) {
+                    let start = lines[..<r.lowerBound].lastIndex(of: 0x0A).map { $0 + 1 } ?? lines.startIndex
+                    let end = lines[r.upperBound...].firstIndex(of: 0x0A) ?? lines.endIndex
+                    if let o = (try? JSONSerialization.jsonObject(with: Data(lines[start..<end]))) as? [String: Any] {
+                        let when = (o["timestamp"] as? String).flatMap { iso.date(from: $0) } ?? m
+                        var mention = e.mentions[sid] ?? Mention(first: when)
+                        if mention.picked == nil, picksUp(o, path: e.link.id) { mention.picked = when }
+                        e.mentions[sid] = mention
+                    }
+                    at = end
+                }
+                if e.mentions[sid]?.picked != nil { break }
+            }
+            e.read[t.path] = from
+        }
+        let bySource = e.mentions.sorted { $0.value.first < $1.value.first }
+        e.link.source = bySource.first?.key
+        e.link.next = e.mentions.filter { $0.key != e.link.source && $0.value.picked != nil }
+            .min { $0.value.picked! < $1.value.picked! }?.key
+    }
+
+    /// A prompt that names the handoff, or a tool call that uses it (Read, cat ...); not tool output.
+    private static func picksUp(_ o: [String: Any], path: String) -> Bool {
+        let content = (o["message"] as? [String: Any])?["content"]
+        switch o["type"] as? String {
+        case "user":
+            if let text = content as? String { return text.contains(path) }
+            return (content as? [[String: Any]])?.contains { $0["type"] as? String == "text" && ($0["text"] as? String)?.contains(path) == true } ?? false
+        case "assistant":
+            return (content as? [[String: Any]])?.contains { item in
+                guard item["type"] as? String == "tool_use", let input = item["input"],
+                      let d = try? JSONSerialization.data(withJSONObject: input), let s = String(data: d, encoding: .utf8) else { return false }
+                return s.replacingOccurrences(of: "\\/", with: "/").contains(path)
+            } ?? false
+        default:
+            return false
+        }
+    }
+
+    /// The title (`# Handoff: <title>` in the skill's template, or the first heading, else the file name)
+    /// and whether the file is still an unfilled template.
+    private static func read(_ url: URL) -> (String, Bool) {
+        let fallback = url.deletingPathExtension().lastPathComponent
+        guard let h = try? FileHandle(forReadingFrom: url), let d = try? h.read(upToCount: 512 << 10) else { return (fallback, true) }
+        try? h.close()
+        let text = String(decoding: d, as: UTF8.self)
+        let template = text.contains("[TODO:") || text.contains("[TASK_TITLE")
+        guard var t = text.split(separator: "\n").first(where: { $0.hasPrefix("# ") }).map({ String($0.dropFirst(2)) }) else {
+            return (fallback, template)
+        }
+        if t.lowercased().hasPrefix("handoff:") { t = String(t.dropFirst(8)) }
+        t = t.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "`", with: "")
+        return (t.isEmpty ? fallback : t, template)
+    }
+
+    /// When the file was made: its creation date, or the time in its name (the skill names files
+    /// `YYYY-MM-DD-HHMMSS-<slug>.md`) when that is earlier, else the modification time.
+    private static func created(_ url: URL, _ mtime: Date) -> Date {
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd-HHmmss"; f.locale = Locale(identifier: "en_US_POSIX")
+        let birth = (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? mtime
+        return min(birth, f.date(from: String(url.lastPathComponent.prefix(17))) ?? birth)
+    }
+
+    /// A closed session's name: the last title in its transcript (set by you, the app or Claude Code).
+    private static func name(of projects: URL, _ cwd: String, _ sid: String) -> String {
+        let url = projects.appendingPathComponent("\(SessionScanner.projectDir(for: cwd))/\(sid).jsonl")
+        let m = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+        if let n = names[url.path], n.0 == m { return n.1 }
+        var found = String(sid.prefix(8))
+        if let data = try? Data(contentsOf: url, options: .mappedIfSafe) {
+            for key in ["customTitle", "agentName", "aiTitle"] {
+                guard let r = data.range(of: Data("\"\(key)\":\"".utf8), options: .backwards) else { continue }
+                let start = data[..<r.lowerBound].lastIndex(of: 0x0A).map { $0 + 1 } ?? data.startIndex
+                let end = data[r.upperBound...].firstIndex(of: 0x0A) ?? data.endIndex
+                if let o = (try? JSONSerialization.jsonObject(with: Data(data[start..<end]))) as? [String: Any],
+                   let t = o[key] as? String, !t.isEmpty { found = t; break }
+            }
+        }
+        names[url.path] = (m, found)
+        return found
+    }
+}
+
+/// What to do about a session's full context: hand off when a handoff skill is there, else /compact.
+func contextAdvice(_ s: SessionInfo) -> String {
+    let urgent = s.contextLevel >= 2
+    if let cmd = s.handoffCommand {
+        return urgent ? tr("Teď je čas na \(cmd) a novou session.", "Time for \(cmd) and a new session.")
+                      : tr("Po tomhle kroku předej práci přes \(cmd) a pokračuj v nové session.",
+                           "After this step, hand off with \(cmd) and carry on in a new session.")
+    }
+    return urgent ? tr("Blíží se auto-compact. Zadej /compact, nebo začni novou session.", "Auto-compact is close. Run /compact or start a new session.")
+                  : tr("Na nový úkol je lepší nová session (nebo /compact).", "A new task is better in a new session (or /compact).")
+}
+
+/// The parts of Claude Code's `~/.claude/settings.json` the widget uses, re-read when the file changes.
+enum ClaudeSettings {
+    private static let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/settings.json")
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var cached: (Date, [String: Int])?
+
+    /// `modelSettings.<key>.autoCompactWindow`; the longest key contained in the model id wins,
+    /// so `claude-fable-5-2` beats `claude-fable-5`.
+    static func autoCompactWindow(for model: String) -> Int? {
+        windows().filter { model.contains($0.key) }.max { $0.key.count < $1.key.count }?.value
+    }
+
+    private static func windows() -> [String: Int] {
+        lock.lock(); defer { lock.unlock() }
+        let mtime = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+        if let c = cached, c.0 == mtime { return c.1 }
+        var out: [String: Int] = [:]
+        if let d = try? Data(contentsOf: url), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+           let ms = o["modelSettings"] as? [String: Any] {
+            for (k, v) in ms {
+                if let w = ((v as? [String: Any])?["autoCompactWindow"] as? NSNumber)?.intValue, w > 0 { out[k] = w }
+            }
+        }
+        cached = (mtime, out)
+        return out
+    }
 }
 
 enum SessionScanner {
@@ -196,7 +465,9 @@ enum SessionScanner {
                                    status: o["status"] as? String ?? "?", kind: o["kind"] as? String ?? "",
                                    startedAt: ms("startedAt"), updatedAt: ms("updatedAt"),
                                    subagents: subagents(in: subDir),
-                                   context: context(of: home.appendingPathComponent("projects/\(projectDir(for: cwd))/\(sid).jsonl"))))
+                                   context: context(of: home.appendingPathComponent("projects/\(projectDir(for: cwd))/\(sid).jsonl")),
+                                   entrypoint: o["entrypoint"] as? String ?? "",
+                                   handoffCommand: HandoffSupport.command(cwd: cwd)))
         }
         let rank = ["busy": 0, "shell": 1]
         return out.sorted { (rank[$0.status] ?? 2, -$0.updatedAt.timeIntervalSince1970) < (rank[$1.status] ?? 2, -$1.updatedAt.timeIntervalSince1970) }
@@ -387,7 +658,7 @@ func gb(_ b: UInt64) -> String {
 @MainActor
 /// The kinds of notification, each with its own switch on the settings page.
 enum AlertKind: String, CaseIterable {
-    case limit, limitBack, weeklyPace, finished, context, memory
+    case limit, limitBack, weeklyPace, finished, context, handoff, memory
 }
 
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
@@ -438,10 +709,18 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let c = UNUserNotificationCenter.current()
         c.delegate = self
         c.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        copyTitles = Set(([HandoffSupport.command(cwd: home), "/compact"].compactMap { $0 }.map { tr("Zkopírovat \($0)", "Copy \($0)") })
+                         + [tr("Zkopírovat pokyn", "Copy the prompt")])
+        registerCategories()
     }
 
     /// Fires at most once per `key` (persisted, so restarts don't repeat alerts).
-    func send(_ kind: AlertKind, key: String? = nil, title: String, body: String) {
+    /// `session`: the session it is about (clicking the notification shows it in the panel).
+    /// `copy`: text the notification offers to copy, e.g. /session-handoff; `copyTitle` names the button
+    /// ("Copy <text>" by default).
+    func send(_ kind: AlertKind, key: String? = nil, title: String, body: String, session: String? = nil,
+              copy: String? = nil, copyTitle: String? = nil) {
         guard enabled, isOn(kind), !isQuiet() else { return }
         if let key {
             // oldest first, so trimming to 300 drops the oldest keys (a Set kept a random 300 and
@@ -451,14 +730,59 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             fired.append(key)
             defaults.set(Array(fired.suffix(300)), forKey: "firedAlerts")
         }
-        deliver(title: title, body: body)
+        deliver(title: title, body: body, session: session, copy: copy, copyTitle: copyTitle)
     }
 
-    private func deliver(title: String, body: String) {
+    /// Counts a once-only alert as sent without showing it.
+    func markSent(_ key: String) {
+        var fired = defaults.stringArray(forKey: "firedAlerts") ?? []
+        guard !fired.contains(key) else { return }
+        fired.append(key)
+        defaults.set(Array(fired.suffix(300)), forKey: "firedAlerts")
+    }
+
+    /// Lets once-only alerts fire again, e.g. a session's context warnings after /compact shrank it.
+    func forget(_ keys: [String]) {
+        var fired = defaults.stringArray(forKey: "firedAlerts") ?? []
+        let before = fired.count
+        fired.removeAll { keys.contains($0) }
+        if fired.count != before { defaults.set(fired, forKey: "firedAlerts") }
+    }
+
+    /// Clicking a notification, or its "Show the session" button: open the panel on that session.
+    var onShowSession: (@MainActor (String?) -> Void)?
+    /// Copy-button titles with a registered category. The usual ones are registered at launch, because
+    /// registering is asynchronous and a notification posted right after a new one may come without buttons.
+    private var copyTitles: Set<String> = []
+
+    /// Categories give a notification its buttons. One per command, so the button can name it.
+    private func registerCategories() {
+        let show = UNNotificationAction(identifier: "show", title: tr("Ukázat session", "Show the session"))
+        var cats: Set<UNNotificationCategory> = [UNNotificationCategory(identifier: "session", actions: [show], intentIdentifiers: [])]
+        for t in copyTitles {
+            cats.insert(UNNotificationCategory(identifier: "copy:" + t, actions: [UNNotificationAction(identifier: "copy", title: t), show],
+                                               intentIdentifiers: []))
+        }
+        UNUserNotificationCenter.current().setNotificationCategories(cats)
+    }
+
+    private func deliver(title: String, body: String, session: String? = nil, copy: String? = nil, copyTitle: String? = nil) {
         if inBundle {
             let c = UNMutableNotificationContent()
             c.title = title; c.body = body; c.sound = .default
-            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil))
+            var wait: TimeInterval = 0
+            if let copy {
+                let t = copyTitle ?? tr("Zkopírovat \(copy)", "Copy \(copy)")
+                if !copyTitles.contains(t) { copyTitles.insert(t); registerCategories(); wait = 1 }
+                c.categoryIdentifier = "copy:" + t
+                c.userInfo["copy"] = copy
+            } else if session != nil {
+                c.categoryIdentifier = "session"
+            }
+            if let session { c.userInfo["session"] = session }
+            UNUserNotificationCenter.current().add(UNNotificationRequest(
+                identifier: UUID().uuidString, content: c,
+                trigger: wait > 0 ? UNTimeIntervalNotificationTrigger(timeInterval: wait, repeats: false) : nil))
         } else {
             let esc = { (x: String) in x.replacingOccurrences(of: "\\", with: "").replacingOccurrences(of: "\"", with: "'") }
             let p = Process()
@@ -466,6 +790,22 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             p.arguments = ["-e", "display notification \"\(esc(body))\" with title \"\(esc(title))\""]
             try? p.run()
         }
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
+        let info = response.notification.request.content.userInfo
+        let action = response.actionIdentifier
+        let session = info["session"] as? String, copy = info["copy"] as? String
+        Task { @MainActor in
+            if action == "copy", let copy {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(copy, forType: .string)
+            } else if action == "show" || action == UNNotificationDefaultActionIdentifier {
+                Notifier.shared.onShowSession?(session)
+            }
+        }
+        completionHandler()
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
@@ -496,8 +836,12 @@ final class UsageStore: ObservableObject {
     @Published var updated: Date?
     @Published var error: String?
     @Published var sessions: [SessionInfo] = []
+    /// Handoffs in the open sessions' folders, newest first, with the sessions they link.
+    @Published var handoffs: [Handoff] = []
     @Published var sessionsOpen = false
     @Published var openSessions = Set<String>()
+    /// What a copy button just put on the clipboard (it shows "Copied" for a moment).
+    @Published var justCopied: String?
 
     private var timer: Timer?
     private var fastTimer: Timer?
@@ -620,6 +964,40 @@ final class UsageStore: ObservableObject {
         }
     }   // the section being dragged on the settings page
 
+    /// Starts a new session from a handoff. The prompt always goes to the clipboard; for a CLI session,
+    /// Terminal or iTerm also opens in its folder running `claude "<prompt>"` (other terminals open
+    /// in the folder, with the whole command on the clipboard).
+    func startFromHandoff(_ h: Handoff, desktop: Bool) {
+        let prompt = handoffPrompt(h)
+        let q = { (x: String) in "'" + x.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let command = "claude " + q(prompt)
+        let runsCommandFiles = ["com.apple.Terminal", "com.googlecode.iterm2"].contains(terminalApp)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(desktop || runsCommandFiles ? prompt : command, forType: .string)
+        withAnimation(.snappy) { justCopied = prompt }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
+            if self?.justCopied == prompt { withAnimation(.snappy) { self?.justCopied = nil } }
+        }
+        guard !desktop else { return }
+        guard runsCommandFiles, let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: terminalApp) else {
+            openTerminal(at: h.cwd); return
+        }
+        // a .command file runs in a new window of Terminal or iTerm
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ClaudeUsage", isDirectory: true)
+        let file = dir.appendingPathComponent("handoff-\(Int(Date().timeIntervalSince1970)).command")
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            // interactive login shell, so `claude` is on PATH however the shell sets it up; the file removes itself
+            try "#!/bin/zsh -il\nrm -f -- \"$0\"\ncd \(q(h.cwd)) && exec \(command)\n".write(to: file, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+        } catch {
+            diag.error("handoff command file: \(error.localizedDescription)"); openTerminal(at: h.cwd); return
+        }
+        NSWorkspace.shared.open([file], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+            if let error { diag.error("open handoff session: \(error.localizedDescription)") }
+        }
+    }
+
     @Published var checkUpdates = UserDefaults.standard.object(forKey: "checkUpdates") as? Bool ?? true {
         didSet { UserDefaults.standard.set(checkUpdates, forKey: "checkUpdates"); if checkUpdates { checkForUpdate(force: true) } else { newRelease = nil } }
     }
@@ -701,9 +1079,12 @@ final class UsageStore: ObservableObject {
         scanningSessions = true
         Task.detached {
             let list = SessionScanner.scan()
+            let handoffs = HandoffScanner.scan(list)
             await MainActor.run {
                 self.sessionAlerts(list)
                 self.sessions = list; self.scanningSessions = false
+                if self.handoffs != handoffs { self.handoffs = handoffs }
+                self.handoffAlerts(handoffs, list)
             }
         }
     }
@@ -719,20 +1100,36 @@ final class UsageStore: ObservableObject {
                 if worked >= Notifier.shared.finishedAfter {
                     Notifier.shared.send(.finished, title: tr("\(s.name) čeká na tebe", "\(s.name) is waiting for you"),
                                          body: tr("Session v \(s.folder) dokončila práci po \(duration(worked)).",
-                                                  "Session in \(s.folder) finished after \(duration(worked))."))
+                                                  "Session in \(s.folder) finished after \(duration(worked))."),
+                                         session: s.id)
                 }
             }
-            for t in [80.0, 90.0] where s.contextPercent >= t {
-                Notifier.shared.send(.context, key: "ctx-\(s.id)-\(Int(t))",
+            // context shrank below the warnings (/compact, auto-compact): warn again when it fills up
+            if s.context.limit > 0, s.contextLevel == 0 {
+                Notifier.shared.forget([1, 2].map { "ctx-\(s.id)-\($0)" })
+            }
+            // first seen above both (launch, a big jump): one notification, the lower one counts as sent
+            if s.contextLevel == 2 { Notifier.shared.markSent("ctx-\(s.id)-1") }
+            for level in [1, 2] where s.contextLevel == level {
+                Notifier.shared.send(.context, key: "ctx-\(s.id)-\(level)",
                                      title: tr("Kontext \(s.name): \(Int(s.contextPercent)) %", "Context \(s.name): \(Int(s.contextPercent))%"),
-                                     body: t >= 90 ? tr("Blíží se auto-compact. Zadej /compact, nebo začni novou session.",
-                                                        "Auto-compact is close. Run /compact or start a new session.")
-                                                   : tr("Na nový úkol je lepší nová session (nebo /compact).",
-                                                        "A new task is better in a new session (or /compact)."))
+                                     body: contextAdvice(s), session: s.id, copy: s.handoffCommand ?? "/compact")
             }
         }
         lastStatus = Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0.status) })
         busySince = busySince.filter { lastStatus[$0.key] != nil }   // closed sessions
+    }
+
+    /// A session just wrote a handoff nobody picked up yet: say so, with the prompt to continue.
+    func handoffAlerts(_ handoffs: [Handoff], _ list: [SessionInfo], now: Date = Date()) {
+        for h in handoffs where h.ready && h.next == nil && now.timeIntervalSince(h.created) < 30 * 60 {
+            guard let src = list.first(where: { $0.id == h.source }) else { continue }
+            Notifier.shared.send(.handoff, key: "handoff-\(h.id)",
+                                 title: tr("Handoff připraven: \(src.name)", "Handoff ready: \(src.name)"),
+                                 body: h.title + "\n" + (src.isDesktop ? tr("Vlož pokyn do nové session.", "Paste the prompt into a new session.")
+                                                                       : tr("Nová session ho najde v panelu.", "Start the new session from the panel.")),
+                                 session: src.id, copy: handoffPrompt(h), copyTitle: tr("Zkopírovat pokyn", "Copy the prompt"))
+        }
     }
 
     private func limitAlerts() {
@@ -790,11 +1187,10 @@ final class UsageStore: ObservableObject {
                                                                  "Weekly limit \(Int(w.percent))% – \(resetText(w.resetsAt))."), urgent: w.percent >= 90))
         }
         for s in sessions {
-            if s.contextPercent >= 70 {
+            if s.contextLevel >= 1 {
                 out.append(Tip(id: "ctx-\(s.id)", icon: "rectangle.stack.badge.minus",
-                               text: tr("\(s.name): kontext \(Int(s.contextPercent)) % – na nový úkol nová session, jinak /compact.",
-                                       "\(s.name): context \(Int(s.contextPercent))% – new task, new session; otherwise /compact."),
-                               urgent: s.contextPercent >= 85))
+                               text: tr("\(s.name): kontext \(Int(s.contextPercent)) %. ", "\(s.name): context \(Int(s.contextPercent))%. ") + contextAdvice(s),
+                               urgent: s.contextLevel >= 2))
             }
         }
         if mem.pressure >= 2 {
@@ -808,7 +1204,7 @@ final class UsageStore: ObservableObject {
             }
             out.append(Tip(id: "mem", icon: "memorychip", text: t, urgent: mem.pressure >= 4))
         }
-        let cold = sessions.filter { $0.contextPercent < 70 && $0.cacheExpired && $0.context.tokens >= 150_000 }
+        let cold = sessions.filter { $0.contextLevel == 0 && $0.cacheExpired && $0.context.tokens >= 150_000 }
         if !cold.isEmpty {
             let names = cold.prefix(3).map(\.name).joined(separator: ", ") + (cold.count > 3 ? " +\(cold.count - 3)" : "")
             out.append(Tip(id: "cache", icon: "snowflake",
@@ -857,6 +1253,8 @@ final class UsageStore: ObservableObject {
             var x = SessionInfo(id: id, pid: Int32(40_000 + abs(id.hashValue % 9_000)), name: name, folder: folder, cwd: "~/code/" + folder, status: status, kind: "",
                                 startedAt: now.addingTimeInterval(-up * 60), updatedAt: now.addingTimeInterval(-idle * 60), subagents: subs)
             x.context = ContextInfo(tokens: ctx, limit: 1_000_000, model: "claude-opus-5-5", cacheTTL: 3600)
+            x.entrypoint = id == "d4" ? "claude-desktop" : "cli"
+            x.handoffCommand = "/session-handoff"
             local.perSession[id] = tok
             return x
         }
@@ -864,8 +1262,14 @@ final class UsageStore: ObservableObject {
             ses("d1", "Checkout redesign", "storefront", "busy", up: 48, idle: 0, ctx: 412_000, tok: 31_400_000,
                 subs: [sub("Audit payment form states", "Sonnet 5.5", mins: 6, running: true, tok: 820_000, tools: 23)]),
             ses("d2", "Fix flaky e2e tests", "storefront", "shell", up: 22, idle: 0, ctx: 168_000, tok: 9_800_000),
-            ses("d3", "API rate limiter", "gateway", "idle", up: 95, idle: 4, ctx: 742_000, tok: 21_700_000),
+            ses("d3", "API rate limiter", "gateway", "idle", up: 95, idle: 4, ctx: 744_000, tok: 21_700_000),
             ses("d4", "Release notes 2.4", "docs", "idle", up: 130, idle: 74, ctx: 92_000, tok: 3_100_000)]
+        handoffs = [
+            Handoff(id: "~/code/docs/.claude/handoffs/release-notes-2-4.md", title: "Release notes 2.4: draft done, next = screenshots",
+                    created: now.addingTimeInterval(-6 * 60), cwd: "~/code/docs", source: "d4", sourceName: "Release notes 2.4"),
+            Handoff(id: "~/code/gateway/.claude/handoffs/rate-limiter.md", title: "Rate limiter: token bucket in, next = Redis store",
+                    created: now.addingTimeInterval(-100 * 60), cwd: "~/code/gateway", source: "d0", sourceName: "Rate limiter design",
+                    next: "d3", nextName: "API rate limiter")]
         openSessions = ["d1"]
         sessionsOpen = true
 
@@ -1668,8 +2072,8 @@ struct SubagentRow: View {
 struct ContextBar: View {
     let s: SessionInfo
     var color: Color {
-        s.contextPercent >= 85 ? Color(red: 1, green: 0.38, blue: 0.35) :
-        s.contextPercent >= 70 ? Color(red: 1, green: 0.72, blue: 0.3) : Color(red: 0.4, green: 0.75, blue: 1)
+        s.contextLevel >= 2 ? Color(red: 1, green: 0.38, blue: 0.35) :
+        s.contextLevel >= 1 ? Color(red: 1, green: 0.72, blue: 0.3) : Color(red: 0.4, green: 0.75, blue: 1)
     }
     var body: some View {
         HStack(spacing: 7) {
@@ -1797,9 +2201,6 @@ struct MemorySection: View {
 }
 
 // MARK: desktop card
-
-/// Context fill from which a session stands out on the desktop card.
-let deskContextWarn = 70.0
 
 /// Ready-made sizes of the desktop card (its glass, without the window's margin). Any size in
 /// between comes from dragging the grip in its bottom-right corner.
@@ -2114,7 +2515,7 @@ struct DeskSessionRow: View {
         }
     }
     var body: some View {
-        let hot = s.context.limit > 0 && s.contextPercent >= deskContextWarn
+        let hot = s.context.limit > 0 && s.contextLevel >= 1   // past the first context warning
         let warn = ContextBar(s: s).color
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
@@ -2197,6 +2598,9 @@ struct SessionRow: View {
     @ObservedObject var store: UsageStore
     var open: Bool { store.openSessions.contains(s.id) }
     var ram: UInt64 { store.mem.perPid[s.pid] ?? 0 }
+    /// The handoff this session picked up, and the newest one it wrote.
+    var continues: Handoff? { store.handoffs.first { $0.next == s.id } }
+    var handedOff: Handoff? { store.handoffs.first { $0.source == s.id } }
 
     var statusText: String {
         switch s.status {
@@ -2220,6 +2624,10 @@ struct SessionRow: View {
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 5) {
                             Text(s.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                            if !s.entrypoint.isEmpty {
+                                Image(systemName: s.isDesktop ? "macwindow" : "terminal").font(.system(size: 8.5)).opacity(0.45)
+                                    .help(s.isDesktop ? tr("V aplikaci Claude", "In the Claude app") : tr("V terminálu (CLI)", "In a terminal (CLI)"))
+                            }
                             if s.kind == "bg" {
                                 Text("BG").font(.system(size: 8, weight: .bold))
                                     .padding(.horizontal, 4).padding(.vertical, 1)
@@ -2244,6 +2652,50 @@ struct SessionRow: View {
 
             if s.context.limit > 0 {
                 ContextBar(s: s).padding(.leading, 15)
+            }
+            if let h = continues {
+                HandoffLine(icon: "arrow.turn.down.right",
+                            text: tr("Pokračuje z „\(h.sourceName ?? "?")“", "Continues “\(h.sourceName ?? "?")”"), h: h)
+            }
+            if let h = handedOff {
+                if let next = h.nextName {
+                    HandoffLine(icon: "arrow.right.circle", text: tr("Předáno do „\(next)“", "Handed off to “\(next)”"), h: h)
+                } else if !h.ready {
+                    HandoffLine(icon: "pencil.and.list.clipboard", text: tr("Handoff se zapisuje…", "Writing the handoff…"), h: h)
+                } else {
+                    HStack(spacing: 6) {
+                        HandoffLine(icon: "doc.badge.arrow.up", text: tr("Handoff připraven", "Handoff ready"), h: h, tint: .green)
+                        Spacer(minLength: 4)
+                        Button { store.startFromHandoff(h, desktop: s.isDesktop) } label: {
+                            Label(store.justCopied == handoffPrompt(h) ? tr("Zkopírováno", "Copied")
+                                  : s.isDesktop ? tr("Zkopírovat pokyn", "Copy the prompt") : tr("Nová session", "New session"),
+                                  systemImage: store.justCopied == handoffPrompt(h) ? "checkmark" : s.isDesktop ? "doc.on.doc" : "plus.rectangle.on.rectangle")
+                                .fontWeight(.semibold).padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Color.green.opacity(0.18), in: Capsule())
+                        }
+                        .buttonStyle(.plain).font(.system(size: 9.5)).foregroundStyle(.green)
+                        .help(s.isDesktop ? tr("Zkopíruje pokyn k navázání; vlož ho do nové session v aplikaci Claude",
+                                               "Copies the prompt to continue; paste it into a new session in the Claude app")
+                                          : tr("Otevře \(store.terminalName) s novou session, která na handoff naváže (pokyn je i ve schránce)",
+                                               "Opens \(store.terminalName) with a new session that picks up the handoff (the prompt is on the clipboard too)"))
+                    }
+                }
+            }
+            if s.contextLevel >= 1, handedOff == nil {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: s.handoffCommand != nil ? "arrow.right.doc.on.clipboard" : "rectangle.stack.badge.minus")
+                    Text(s.handoffCommand != nil
+                         ? (s.contextLevel >= 2 ? tr("Čas předat práci nové session", "Time to hand off to a new session")
+                                                : tr("Po tomhle kroku předej práci", "Hand off after this step"))
+                         : (s.contextLevel >= 2 ? tr("Blíží se auto-compact", "Auto-compact is close")
+                                                : tr("Na nový úkol nová session", "New task, new session")))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    CopyButton(text: s.handoffCommand ?? "/compact", store: store)
+                }
+                .font(.system(size: 9.5))
+                .foregroundStyle(s.contextLevel >= 2 ? Color(red: 1, green: 0.45, blue: 0.4) : Color(red: 1, green: 0.72, blue: 0.3))
+                .padding(.leading, 15)
             }
 
             if open {
@@ -2271,6 +2723,50 @@ struct SessionRow: View {
     }
 }
 
+/// One line about a handoff under a session; hovering shows its title and file.
+struct HandoffLine: View {
+    let icon: String, text: String
+    let h: Handoff
+    var tint: Color = Color(red: 0.55, green: 0.7, blue: 1)
+    var body: some View {
+        Label(text, systemImage: icon).lineLimit(1).font(.system(size: 9.5)).foregroundStyle(tint)
+            .padding(.leading, 15)
+            .help("Handoff: \(h.title)\n\(h.fileName) · \(duration(Date().timeIntervalSince(h.created))) " + tr("zpět", "ago"))
+    }
+}
+
+/// The prompt that starts a new session from a handoff.
+func handoffPrompt(_ h: Handoff) -> String {
+    tr("Navaž na práci podle handoffu \(h.id): přečti ho celý, ověř, že pořád platí, a pokračuj prvním dalším krokem.",
+       "Continue the work from the handoff \(h.id): read it in full, check that it still holds, and start with its first next step.")
+}
+
+/// A small button that copies `text` and says so for a moment.
+/// (@State needs SwiftUI's macro plugin, which the Command Line Tools lack, so the store remembers it.)
+struct CopyButton: View {
+    let text: String
+    var label: String?
+    @ObservedObject var store: UsageStore
+    var copied: Bool { store.justCopied == text }
+    var body: some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            withAnimation(.snappy) { store.justCopied = text }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                if store.justCopied == text { withAnimation(.snappy) { store.justCopied = nil } }
+            }
+        } label: {
+            Label(copied ? tr("Zkopírováno", "Copied") : (label ?? text), systemImage: copied ? "checkmark" : "doc.on.doc")
+                .labelStyle(.titleAndIcon).fontWeight(.semibold).lineLimit(1)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(Color.primary.opacity(0.09), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(tr("Zkopírovat do schránky a vložit do session", "Copy to the clipboard and paste it into the session"))
+    }
+}
+
 struct SessionsSection: View {
     @ObservedObject var store: UsageStore
     var open: Bool { store.sessionsOpen }
@@ -2283,7 +2779,7 @@ struct SessionsSection: View {
                     Text(tr("\(store.sessions.count) otevřených · \(busy) aktivních", "\(store.sessions.count) open · \(busy) active")).font(.system(size: 10.5)).opacity(0.75)
                     if let top = store.sessions.map(\.contextPercent).max(), top >= 1 {
                         Text(tr("· max kontext \(Int(top)) %", "· max context \(Int(top))%")).font(.system(size: 10.5))
-                            .foregroundStyle(top >= 85 ? Color.red : top >= 70 ? Color.orange : Color.primary.opacity(0.75))
+                            .foregroundStyle(top >= ContextWarn.second ? Color.red : top >= ContextWarn.first ? Color.orange : Color.primary.opacity(0.75))
                     }
                     Spacer()
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).opacity(0.4)
@@ -2642,8 +3138,30 @@ struct NotificationSettings: View {
                 }
                 RowDivider()
                 SettingsRow(symbol: "text.line.last.and.arrowtriangle.forward", tint: .teal, title: tr("Plný kontext", "Context filling up"),
-                            note: tr("Session na 80 a 90 % kontextu", "A session at 80 and 90% of its context")) {
+                            note: tr("Jednou za session; i tip a barva lišty", "Once per session; also the tip and the bar colour")) {
                     MiniSwitch(on: kind(.context), label: tr("Plný kontext", "Context filling up"))
+                }
+                // shown even with the notification off: the same two values drive the tip and the bar colours
+                detail {
+                    Text(tr("Při", "At")).opacity(0.6)
+                    Picker("", selection: store.notifSetting({ Int(ContextWarn.first) }, { v in
+                        UserDefaults.standard.set(v, forKey: "ctxWarn1")
+                        if Int(ContextWarn.second) <= v || (UserDefaults.standard.object(forKey: "ctxWarn2") as? Int ?? 85) <= v {
+                            UserDefaults.standard.set([60, 70, 80, 85, 90, 95].first { $0 > v } ?? 95, forKey: "ctxWarn2")
+                        }
+                    })) {
+                        ForEach([40, 50, 60, 70, 75, 80], id: \.self) { Text("\($0) %").tag($0) }
+                    }.pickerStyle(.menu).labelsHidden().controlSize(.mini).fixedSize()
+                    Text(tr("a znovu při", "and again at")).opacity(0.6)
+                    Picker("", selection: store.intDefault("ctxWarn2", 85)) {
+                        ForEach([60, 70, 80, 85, 90, 95].filter { Double($0) > ContextWarn.first }, id: \.self) { Text("\($0) %").tag($0) }
+                    }.pickerStyle(.menu).labelsHidden().controlSize(.mini).fixedSize()
+                    Spacer()
+                }
+                RowDivider()
+                SettingsRow(symbol: "doc.badge.arrow.up", tint: .green, title: tr("Handoff připraven", "Handoff ready"),
+                            note: tr("Session zapsala handoff, s pokynem k navázání", "A session wrote a handoff; with the prompt to continue")) {
+                    MiniSwitch(on: kind(.handoff), label: tr("Handoff připraven", "Handoff ready"))
                 }
                 RowDivider()
                 SettingsRow(symbol: "memorychip.fill", tint: .purple, title: tr("Kritická paměť", "Critical memory"),
@@ -3134,6 +3652,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         UsageStore.restoreLoginItem()
         store.setLaunchAtLoginState()
         Notifier.shared.setUp()
+        Notifier.shared.onShowSession = { [weak self] sid in self?.showSession(sid) }
         store.start()
     }
 
@@ -3179,6 +3698,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc func togglePopover() { showOrHidePopover(fromKeyboard: false) }
+
+    /// From a notification: open the panel with the session (if any) unfolded.
+    func showSession(_ id: String?) {
+        if let id, store.sessions.contains(where: { $0.id == id }) {
+            store.sessionsOpen = true
+            store.openSessions.insert(id)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        guard statusItem != nil else { window?.makeKeyAndOrderFront(nil); return }   // --desktop
+        if !(popover.isShown && popover.contentViewController?.view.window?.isVisible == true) {
+            showOrHidePopover(fromKeyboard: true)
+        }
+    }
 
     /// When the last close began. NSPopover reports isShown until its closing animation ends, while the
     /// panel is already gone from the screen.
@@ -3405,11 +3937,18 @@ struct Main {
             let scanStart = Date()
             let local = LocalScanner.scan()
             print(String(format: "log scan %.2f s", Date().timeIntervalSince(scanStart)))
-            for x in SessionScanner.scan() {
+            let sessions = SessionScanner.scan()
+            for x in sessions {
                 print("\(x.status)\t\(x.name)\t\(x.folder)\tup \(duration(Date().timeIntervalSince(x.startedAt)))\t\(compact(local.perSession[x.id] ?? 0)) tok\t\(x.subagents.count) agents\tctx \(compact(x.context.tokens))/\(compact(x.context.limit)) \(Int(x.contextPercent))% ttl \(Int(x.context.cacheTTL/60))m\(x.cacheExpired ? " EXPIRED" : "")")
                 for a in x.subagents.prefix(3) {
                     print("    \(a.running ? "RUN" : "done")\t\(a.description)\t\(a.model)\t\(a.start.map { duration((a.end ?? $0).timeIntervalSince($0)) } ?? "-")\t\(compact(a.tokens)) tok\t\(a.toolCalls) tools")
                 }
+            }
+            let hs = Date()
+            let handoffs = HandoffScanner.scan(sessions)
+            print(String(format: "handoffs (%.2f s):", Date().timeIntervalSince(hs)))
+            for h in handoffs {
+                print("  \(h.fileName)\t\(h.ready ? "" : "[being written] ")\(h.title)\n    from \(h.sourceName ?? "?") → \(h.nextName ?? "not picked up yet")")
             }
             print("today \(compact(local.todayTokens)) tok, week \(compact(local.weekTokens))")
             print("7 days by project: " + local.byProject.prefix(8).map { "\($0.id) \(compact($0.tokens))" }.joined(separator: ", "))

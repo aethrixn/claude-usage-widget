@@ -5,13 +5,32 @@ The version lives in `appVersion` at the top of `ClaudeUsageWidget.swift`; `buil
 ## 1.5.0 — 2026-12-18
 
 ### New
-- **Desktop card** is now a small dashboard instead of memory only. It shows the **plan limits** (the session and weekly rings with the reset time and the forecast line), your **Claude Code sessions** (working ones first, status, name and the context bar; a session at 70 % context or more stands out in its warning color) and **Mac memory** as before. It uses the data the widget already has, without extra refreshes.
+- **Desktop card** is now a small dashboard instead of memory only. It shows the **plan limits** (the session and weekly rings with the reset time and the forecast line), your **Claude Code sessions** (working ones first, status, name and the context bar; a session past the first context warning (70 % by default) stands out in its warning color) and **Mac memory** as before. It uses the data the widget already has, without extra refreshes.
 - **Resizable**: drag the card's bottom-right corner, or pick small, medium (the default) or large in the settings or the card's right-click menu. Size and position are remembered. The content fits the size: up to three sessions first, then memory, then more sessions, the rest as "+N more in the panel"; from 400 pt wide the sessions get their own column.
 - A *Desktop card* group in the settings: the card on or off, its size and each part on or off. All parts are on by default; right-click the card to switch parts too. The switch at the bottom of *Mac memory* in the panel turns the card on or off as before.
 
 ### Changed
 - The *Memory on desktop* switch moved from *General* to the new group as *Desktop card*. Your choice and the card's position carry over.
 - `--demo` shows the desktop card as well, and one demo session sits at 74 % context.
+
+## 1.4.0 — 2026-12-18
+
+### New
+- **Handoffs.** When a session's context fills up and a handoff skill is installed (a skill folder whose name contains `handoff`, e.g. `session-handoff`), the session row, the tip and the notification recommend handing off, with a button that copies the command. Without one the advice stays `/compact` or a new session.
+- **Linked sessions.** Handoffs in `.claude/handoffs/` are linked to the session that wrote them and the one that picked them up: the rows say *Continues “…”* and *Handed off to “…”*.
+- **Start the next session from a handoff.** A session with a fresh handoff shows *Handoff ready*: *New session* opens Terminal or iTerm in its folder running `claude` with a prompt to continue; in the Claude app, *Copy the prompt*. A new notification kind, *Handoff ready*, says when a handoff is written.
+- **Notification buttons.** Context warnings have a button that copies the recommended command (`/session-handoff`, or `/compact` without a handoff skill) and *Show the session*; clicking a session notification opens the panel on that session.
+- The two context warnings can be set in Settings → Notifications (first 40–80 %, second 60–95 %); they also drive the tip and the bar colours.
+- A small icon after a session's name tells sessions in the Claude app from those in a terminal.
+
+## 1.3.1 — 2026-12-18
+
+### Fixed
+- A session's context warning came only once per session: after `/compact` (or auto-compact) shrank the context and it filled up again, no second warning came. It now warns again.
+- The tip and the context bar's colours switched at 70 and 85 %, the notification at 80 and 90 %, so the panel could warn about a session the widget never notified about. All three now use the same two thresholds, 70 and 85 %.
+
+### Changed
+- The context window comes from `autoCompactWindow` in `~/.claude/settings.json` (`modelSettings`) when it is set for the model, so the percentages match what Claude Code compacts at. Otherwise it is 1M as before (200k for Haiku).
 
 ## 1.3.0 — 2026-12-13
 

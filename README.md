@@ -28,14 +28,15 @@ The menu bar icon shows the current 5-hour session limit in % and the number of 
 - 📈 **Claude Code today and over 7 days**: tokens (including cache), output tokens, replies and sessions, plus a 7-day sparkline.
 - 🗂️ **Usage by project and model**: where the tokens of the last 7 days went, per project (the folder Claude Code ran in, worktrees counted with their repository) or per model.
 - 🖥️ **Open sessions**: status (working / running a command / waiting), uptime, tokens, RAM, context window fill, cache state, and subagents with their duration, tokens and tool calls. Open a session's folder in Finder or in your terminal.
-- 💡 **Tips**: session pace, a weekly limit that runs out within a day, weekly limit ≥ 70 %, context ≥ 70 %, cold cache (idle longer than the cache TTL with a context of 150k+), memory pressure.
+- 🤝 **Handoffs**: when a session's context fills up, the widget tells you to hand off (with a handoff skill installed) and copies the command for you. It links each handoff to the session that wrote it and the one that picked it up (*Continues …*, *Handed off to …*), and starts the next session from a fresh handoff with one click ([details](#handoffs)).
+- 💡 **Tips**: session pace, a weekly limit that runs out within a day, weekly limit ≥ 70 %, context at its first warning (70 % by default), cold cache (idle longer than the cache TTL with a context of 150k+), memory pressure.
 - 🧠 **Mac memory**: used / total, app / wired / compressed, swap, pressure, top apps.
 - 🔔 **Notifications** when you approach a limit, a used-up limit is back, a weekly limit is about to run out early, a session finishes a longer run, context fills up or memory pressure turns critical. Each kind, the thresholds and quiet hours are set in the settings ([details](#notifications)).
 - ⚠️ **Honest about stale data**: when the limits can't be fetched (login ended, token expired, rate limit, offline), the panel dims the last known numbers, says when they are from and why, and the menu bar shows `42%?`.
 - ⌨️ **Shortcut** ⌃⌥U opens and closes the panel from anywhere.
 - ⚙️ **Settings** (the gear in the panel header): what the menu bar shows (session %, weekly %, both or just the icon; working sessions on or off, with a live preview), and the panel's sections in your order: drag to rearrange, switch off what you don't need.
 - 🚀 **Open at login** with one switch in the settings.
-- 🪟 **Desktop card**: a compact glass card on the desktop with the plan limits (session and weekly rings with the forecast), your Claude Code sessions (working or waiting, context fill; a session at 70 % context or more stands out) and Mac memory. Make it as big as you like: what fits is shown, the rest of the sessions as "+N more". Each part can be switched off.
+- 🪟 **Desktop card**: a compact glass card on the desktop with the plan limits (session and weekly rings with the forecast), your Claude Code sessions (working or waiting, context fill; a session past the first context warning stands out) and Mac memory. Make it as big as you like: what fits is shown, the rest of the sessions as "+N more". Each part can be switched off.
 
 ## Quick start
 
@@ -119,8 +120,9 @@ Everything stays on your Mac. The widget makes two kinds of network request: the
   - On a rate limit (HTTP 429) the widget waits for the time the API asks for (5 minutes if it doesn't say), refresh clicks included, and the panel says when it tries again.
 - **Limit history** (for the weekly forecast and chart): `~/Library/Application Support/ClaudeUsage/limit-history.json`, a sample when a value changes or every 30 minutes, 8 days kept.
 - **Usage stats**: local Claude Code logs in `~/.claude/projects/**/*.jsonl`. Each refresh reads only the lines added since the last one. A project is the folder Claude Code was started in (its `cwd` in the log); `<repo>/.claude/worktrees/*` counts as `<repo>`, and when two projects share a folder name the parent folder is added. What has been read is kept in `~/Library/Application Support/ClaudeUsage/log-scan-cache.plist` (the same session ids, models, token counts and project folders as the logs, 7 days), so a launch takes a fraction of a second instead of reading the whole week again; delete the file to start over.
+- **Handoffs**: `<session folder>/.claude/handoffs/*.md` of the open sessions (last 7 days). The session transcripts in `~/.claude/projects/` are searched for the file name: the first session that mentions its path wrote it, and the first other session that names it in a prompt or opens it with a tool picked it up (a listing of the folder doesn't count). Each transcript is searched once, then only what was added. A handoff skill is a skill whose folder name contains `handoff`, in `<session folder>/.claude/skills/` or `~/.claude/skills/`.
 - **Sessions**: `~/.claude/sessions/<pid>.json` (live PIDs only); subagents from `~/.claude/projects/<cwd>/<session>/subagents/*.jsonl` and `.meta.json`.
-- **Context window**: not stored in the logs. The widget assumes 1M tokens for the 5.x Opus / Fable / Sonnet models (auto-compact was observed at 976k) and 200k for Haiku; see `contextLimit(for:)`. Cache TTL is 1 h when `usage.cache_creation.ephemeral_1h_input_tokens` is present, otherwise 5 min.
+- **Context window**: not stored in the logs. When `modelSettings.<model>.autoCompactWindow` is set in `~/.claude/settings.json`, the widget uses it; otherwise it assumes 1M tokens for the 5.x Opus / Fable / Sonnet models (auto-compact was observed at 976k) and 200k for Haiku; see `contextLimit(for:)`. Cache TTL is 1 h when `usage.cache_creation.ephemeral_1h_input_tokens` is present, otherwise 5 min.
 - **Memory**: totals computed the way Activity Monitor does (app = internal − purgeable, wired, compressor pages), swap from `vm.swapusage`, pressure from `kern.memorystatus_vm_pressure_level`. Per process it uses `ri_phys_footprint` (Activity Monitor's *Memory* column), grouped by the owning `.app`. Claude Code = every `claude` process plus everything it spawned (MCP servers, shells, dev servers). Root processes can't be read.
 - **Updates**: once a day `api.github.com/repos/jandolecekk/claude-usage-widget/releases/latest` (public, no token). When a newer release is out, the panel shows a note with a link to what's new. Turn it off in the settings or the right-click menu.
 - **Settings** (language, notifications and their thresholds and quiet hours, shortcut, terminal, update check, menu bar contents, section order and hidden sections, panel position, desktop card): the `com.jandolecek.claude-usage` defaults domain. Limits you used up wait there (`usedUpLimits`) until they are back.
@@ -137,10 +139,26 @@ Everything stays on your Mac. The widget makes two kinds of network request: the
 - A limit you used up (100 %) is back after its reset: session, weekly or per-model. The widget checks right after the reset time, so it comes within a minute while the Mac is awake.
 - A weekly limit would run out within 2 days, before its reset, at the current pace (once per week).
 - A session goes from working to waiting after working for at least 2 minutes (1–30 in the settings), with how long it took (short replies you are watching stay quiet).
-- Session context at ≥ 80 % and ≥ 90 % (once per session).
+- Session context at ≥ 70 % and ≥ 85 % (both can be changed; once each, and again after `/compact` or auto-compact shrinks it and it fills up again). With a handoff skill installed it recommends a handoff and has a *Copy /session-handoff* button; otherwise it suggests `/compact` or a new session.
+- A session wrote a handoff that no other session has picked up yet, with *Copy the prompt* to continue from it.
 - Critical memory pressure (at most once an hour).
 
 Each kind can be turned off in the settings (*Notifications*), all of them with the bell in the panel header. **Quiet hours** (off by default, e.g. 22:00–8:00) hold everything back; a warning that still applies when they end comes then, one-off events (a finished session, a limit that is back) are dropped. *Send a test notification* checks that macOS lets them through; if macOS blocks them, the card says so and *Allow* opens System Settings → Notifications.
+
+</details>
+
+<details id="handoffs">
+<summary><b>Handoffs</b></summary>
+
+<br>
+
+A long session slows down and costs more as its context fills up, and auto-compact keeps only a summary. A *handoff* writes down the state of the work (what is done, decisions, next steps, files) so a fresh session can carry on without losing anything. The widget works with any handoff skill that saves to `.claude/handoffs/` in the project, for example [`session-handoff`](https://github.com/softaworks/agent-toolkit/tree/main/skills/session-handoff) from softaworks/agent-toolkit (MIT); put its folder in `~/.claude/skills/`.
+
+1. **Context fills up.** At the first context warning (70 % by default) the session row says *Hand off after this step*, at the second *Time to hand off*, with a button that copies `/session-handoff` (the name of the skill you have). The notification has the same button.
+2. **The handoff is written.** While the skill is still filling in its template the row says *Writing the handoff…*; once no placeholders are left and the file has been unchanged for 45 s, it shows *Handoff ready*, and a notification says so. For a session in a terminal, *New session* opens Terminal or iTerm in the same folder with `claude` and a prompt to continue from the handoff (other terminals open in the folder, with the command on the clipboard). For a session in the Claude app, *Copy the prompt* copies it to paste into a new session.
+3. **The chain.** The new session shows *Continues “…”* and the old one *Handed off to “…”*, so you can tell which session carries on which. Hover over the line for the handoff's title and file.
+
+Without a handoff skill the widget recommends `/compact` or a new session instead, and the rest stays out of the way.
 
 </details>
 
