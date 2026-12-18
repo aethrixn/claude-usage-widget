@@ -2,10 +2,17 @@
 
 The version lives in `appVersion` at the top of `ClaudeUsageWidget.swift`; `build.sh` copies it into the app. Releases are tagged `vX.Y.Z` on GitHub, and the widget checks once a day whether a newer one is out.
 
-## Unreleased
+## 1.5.0 — 2026-12-18
 
 ### New
-- **A ready-built app to download**: from the next release on, each GitHub release has `ClaudeUsage-<version>.zip` and its `.sha256`, built from the tagged source by a GitHub Actions workflow, so installing no longer needs the Xcode Command Line Tools. The README explains the one-time macOS step for an app that is signed but not notarized (System Settings → Privacy & Security → *Open Anyway*). Building from source and the install skill work as before.
+- **Desktop card** is now a small dashboard instead of memory only. It shows the **plan limits** (the session and weekly rings with the reset time and the forecast line), your **Claude Code sessions** (working ones first, status, name and the context bar; a session past the first context warning (70 % by default) stands out in its warning color) and **Mac memory** as before. It uses the data the widget already has, without extra refreshes.
+- **Resizable**: drag the card's bottom-right corner, or pick small, medium (the default) or large in the settings or the card's right-click menu. Size and position are remembered. The content fits the size: up to three sessions first, then memory, then more sessions, the rest as "+N more in the panel"; from 400 pt wide the sessions get their own column.
+- A *Desktop card* group in the settings: the card on or off, its size and each part on or off. All parts are on by default; right-click the card to switch parts too. The switch at the bottom of *Mac memory* in the panel turns the card on or off as before.
+- **A ready-built app to download**: starting with this release, each GitHub release has `ClaudeUsage-<version>.zip` and its `.sha256`, built from the tagged source by a GitHub Actions workflow, so installing no longer needs the Xcode Command Line Tools. The README explains the one-time macOS step for an app that is signed but not notarized (System Settings → Privacy & Security → *Open Anyway*). Building from source and the install skill work as before.
+
+### Changed
+- The *Memory on desktop* switch moved from *General* to the new group as *Desktop card*. Your choice and the card's position carry over.
+- `--demo` shows the desktop card as well, and one demo session sits at 74 % context.
 
 ## 1.4.0 — 2026-12-18
 

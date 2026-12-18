@@ -8,7 +8,7 @@ import os
 import UniformTypeIdentifiers
 
 /// The released version (also written into Info.plist by build.sh) and where releases live.
-let appVersion = "1.4.0"
+let appVersion = "1.5.0"
 let repoSlug = "jandolecekk/claude-usage-widget"
 
 /// Diagnostics: panel open/close, shortcut, limit fetches and main-thread stalls. Never tokens, never session names.
@@ -855,8 +855,30 @@ final class UsageStore: ObservableObject {
     /// NSScreen.main is the screen of the key window, which can be another display: the popover then
     /// outgrows the icon's screen and AppKit moves it elsewhere.
     @Published var popoverMaxHeight: CGFloat = 700
-    @Published var memDesktop = UserDefaults.standard.object(forKey: "memDesktop") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(memDesktop, forKey: "memDesktop") }
+    /// The glass card on the desktop (the key is from when it showed only memory) and the parts of it
+    /// the user turned off (DeskPart raw values). No parts left = no card.
+    @Published var desktopCard = UserDefaults.standard.object(forKey: "memDesktop") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(desktopCard, forKey: "memDesktop") }
+    }
+    @Published var deskHidden = Set(UserDefaults.standard.stringArray(forKey: "deskHidden") ?? []) {
+        didSet { UserDefaults.standard.set(deskHidden.sorted(), forKey: "deskHidden") }
+    }
+    /// The card's size (its glass), from a preset or the grip in its corner.
+    @Published var deskSize = UsageStore.savedDeskSize() {
+        didSet { UserDefaults.standard.set(NSStringFromSize(deskSize), forKey: "deskSize") }
+    }
+    static func savedDeskSize() -> CGSize {
+        guard let s = UserDefaults.standard.string(forKey: "deskSize").map(NSSizeFromString), s.width > 0, s.height > 0 else { return DeskSize.medium.size }
+        return DeskSize.clamp(s)
+    }
+    /// The preset the card is at (nil for a dragged size); setting one resizes the card.
+    var deskPreset: Binding<DeskSize?> {
+        Binding(get: { DeskSize.matching(self.deskSize) }, set: { if let p = $0 { self.deskSize = p.size } })
+    }
+    var deskParts: [DeskPart] { DeskPart.allCases.filter { !deskHidden.contains($0.rawValue) } }
+    func deskShows(_ p: DeskPart) -> Binding<Bool> {
+        Binding(get: { !self.deskHidden.contains(p.rawValue) },
+                set: { on in if on { self.deskHidden.remove(p.rawValue) } else { self.deskHidden.insert(p.rawValue) } })
     }
     private var scanningMem = false
 
@@ -2163,9 +2185,9 @@ struct MemorySection: View {
                 }
             }
             HStack {
-                Text(tr("Widget paměti na ploše", "Memory widget on desktop"))
+                Text(tr("Karta na ploše", "Desktop card"))
                 Spacer()
-                MiniSwitch(on: $store.memDesktop, label: tr("Widget paměti na ploše", "Memory widget on desktop"))
+                MiniSwitch(on: $store.desktopCard, label: tr("Karta na ploše", "Desktop card"))
             }.font(.system(size: 10.5))
         }
     }
@@ -2178,53 +2200,376 @@ struct MemorySection: View {
     }
 }
 
-struct MemoryWidget: View {
+// MARK: desktop card
+
+/// Ready-made sizes of the desktop card (its glass, without the window's margin). Any size in
+/// between comes from dragging the grip in its bottom-right corner.
+enum DeskSize: String, CaseIterable, Identifiable {
+    case small, medium, large
+    var id: String { rawValue }
+    var size: CGSize {
+        switch self {
+        case .small: return CGSize(width: 250, height: 320)
+        case .medium: return CGSize(width: 440, height: 300)
+        case .large: return CGSize(width: 520, height: 430)
+        }
+    }
+    var title: String {
+        switch self {
+        case .small: return tr("Malá", "Small")
+        case .medium: return tr("Střední", "Medium")
+        case .large: return tr("Velká", "Large")
+        }
+    }
+    static let minSize = CGSize(width: 230, height: 200)
+    static let maxSize = CGSize(width: 760, height: 760)
+    static func clamp(_ s: CGSize) -> CGSize {
+        CGSize(width: min(max(s.width, minSize.width), maxSize.width).rounded(),
+               height: min(max(s.height, minSize.height), maxSize.height).rounded())
+    }
+    /// The preset the size is, if it is one.
+    static func matching(_ s: CGSize) -> DeskSize? { allCases.first { $0.size == s } }
+}
+
+/// How much of Mac memory the card has room for.
+enum DeskMemMode: Int { case full, chart, compact }
+
+/// The glass card on the desktop: the parts switched on in the settings (plan limits, Claude Code
+/// sessions, Mac memory), from the store's data, at the size the user chose. What doesn't fit is
+/// left out: sessions first down to three, then the memory details, then the rest of the sessions.
+/// From 400 pt wide the sessions get a column of their own.
+struct DesktopCard: View {
     @ObservedObject var store: UsageStore
+
+    var body: some View {
+        let size = store.deskSize
+        let parts = store.deskParts
+        let sessions = DeskSessions.ordered(store.sessions)
+        let wide = size.width >= 400 && parts.contains(.sessions) && (parts.contains(.limits) || parts.contains(.memory))
+        Group {
+            if wide {
+                HStack(alignment: .top, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if parts.contains(.limits) { DeskLimits(store: store) }
+                        if parts.contains(.memory) {
+                            if parts.contains(.limits) { DeskDivider() }
+                            ViewThatFits(in: .vertical) {
+                                DeskMemory(store: store, mode: .full)
+                                DeskMemory(store: store, mode: .chart)
+                                DeskMemory(store: store, mode: .compact)
+                                Color.clear.frame(height: 0)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    Rectangle().fill(Color.white.opacity(0.2)).frame(width: 0.5)
+                    ViewThatFits(in: .vertical) {
+                        ForEach(Array(stride(from: sessions.count, through: 0, by: -1)), id: \.self) { k in
+                            DeskSessions(list: sessions, shown: k)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    if parts.contains(.limits) { DeskLimits(store: store) }
+                    ViewThatFits(in: .vertical) {
+                        ForEach(Self.candidates(sessions: sessions.count, parts: parts), id: \.self) { c in
+                            DeskColumn(store: store, sessions: sessions, shown: c.shown, memory: c.memory, divider: parts.contains(.limits))
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(16)
+        .frame(width: size.width, height: size.height)
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(alignment: .bottomTrailing) {
+            ZStack {
+                // three short diagonal strokes, like a window's resize corner
+                Path { p in
+                    for d in [4.0, 8, 12] { p.move(to: CGPoint(x: 15 - d, y: 15)); p.addLine(to: CGPoint(x: 15, y: 15 - d)) }
+                }
+                .stroke(Color.white.opacity(0.4), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+                ResizeGrip(size: size) { store.deskSize = DeskSize.clamp($0) }
+            }
+            .frame(width: 22, height: 22)
+                .help(tr("Táhni pro změnu velikosti", "Drag to resize"))
+        }
+        .padding(10)
+        .contextMenu {
+            ForEach(DeskPart.allCases) { p in Toggle(p.title, isOn: store.deskShows(p)) }
+            Picker(tr("Velikost", "Size"), selection: store.deskPreset) {
+                ForEach(DeskSize.allCases) { Text($0.title).tag(Optional($0)) }
+            }
+            Divider()
+            if parts.contains(.memory) {
+                Button(tr("Monitor aktivity", "Activity Monitor")) {
+                    NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
+                }
+            }
+            Button(tr("Skrýt kartu na ploše", "Hide desktop card")) { store.desktopCard = false }
+        }
+    }
+
+    struct Candidate: Hashable { let shown: Int; let memory: DeskMemMode? }
+
+    /// What a one-column card tries, best first: up to three sessions come before memory, then
+    /// memory with all its details, then more sessions.
+    static func candidates(sessions n: Int, parts: [DeskPart]) -> [Candidate] {
+        let s = parts.contains(.sessions), m = parts.contains(.memory)
+        guard s else {
+            return (m ? [DeskMemMode.full, .chart, .compact] : []).map { Candidate(shown: -1, memory: $0) } + [Candidate(shown: -1, memory: nil)]
+        }
+        guard m else { return stride(from: n, through: 0, by: -1).map { Candidate(shown: $0, memory: nil) } }
+        let few = min(n, 3)
+        return stride(from: n, through: few, by: -1).map { Candidate(shown: $0, memory: .full) }
+            + [Candidate(shown: few, memory: .chart), Candidate(shown: few, memory: .compact)]
+            + stride(from: few, through: 0, by: -1).map { Candidate(shown: $0, memory: nil) }
+    }
+}
+
+/// One column under the limits: some sessions, then memory in the given detail.
+struct DeskColumn: View {
+    @ObservedObject var store: UsageStore
+    let sessions: [SessionInfo]
+    let shown: Int              // -1: the sessions part is off
+    let memory: DeskMemMode?
+    let divider: Bool
+    var body: some View {
+        if shown >= 0 || memory != nil {
+            VStack(alignment: .leading, spacing: 12) {
+                if shown >= 0 {
+                    if divider { DeskDivider() }
+                    DeskSessions(list: sessions, shown: shown)
+                }
+                if let memory {
+                    if divider || shown >= 0 { DeskDivider() }
+                    DeskMemory(store: store, mode: memory)
+                }
+            }
+        } else {
+            Color.clear.frame(height: 0)
+        }
+    }
+}
+
+struct DeskDivider: View {
+    var body: some View { Rectangle().fill(Color.white.opacity(0.2)).frame(height: 0.5) }
+}
+
+/// The corner the card is resized by. An AppKit view, so a drag on it resizes instead of moving the
+/// window (the rest of the card moves it).
+struct ResizeGrip: NSViewRepresentable {
+    let size: CGSize
+    let onResize: (CGSize) -> Void
+
+    func makeNSView(context: Context) -> GripView { GripView() }
+    func updateNSView(_ v: GripView, context: Context) { v.current = size; v.onResize = onResize }
+
+    final class GripView: NSView {
+        var current = CGSize.zero
+        var onResize: ((CGSize) -> Void)?
+        private var start: (mouse: NSPoint, size: CGSize)?
+        private let cursor = NSCursor.frameResize(position: .bottomRight, directions: .all)
+
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        }
+        override func mouseEntered(with event: NSEvent) { cursor.push() }
+        override func mouseExited(with event: NSEvent) { if start == nil { NSCursor.pop() } }
+        override func mouseDown(with event: NSEvent) { start = (NSEvent.mouseLocation, current) }
+        override func mouseDragged(with event: NSEvent) {
+            guard let s = start else { return }
+            let m = NSEvent.mouseLocation   // screen points, y up: dragging down makes it taller
+            onResize?(CGSize(width: s.size.width + m.x - s.mouse.x, height: s.size.height - (m.y - s.mouse.y)))
+        }
+        override func mouseUp(with event: NSEvent) {
+            start = nil
+            if !bounds.contains(convert(event.locationInWindow, from: nil)) { NSCursor.pop() }
+        }
+    }
+}
+
+/// A part's title line: icon, name, and a small badge on the right.
+struct DeskHeader: View {
+    let symbol: String, tint: Color, title: String
+    var badge: String? = nil
+    var badgeTint: Color = .white
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(tint)
+            Text(title).font(.system(size: 13, weight: .bold)).lineLimit(1)
+            Spacer(minLength: 4)
+            if let badge {
+                Text(badge).font(.system(size: 10, weight: .semibold)).lineLimit(1)
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(badgeTint.opacity(0.22), in: Capsule()).foregroundStyle(badgeTint)
+            }
+        }
+    }
+}
+
+/// The session and weekly limits as two small rings, each with its reset and forecast.
+struct DeskLimits: View {
+    @ObservedObject var store: UsageStore
+    var body: some View {
+        let rings = store.limits.filter { $0.id.hasSuffix("session") || $0.id.hasSuffix("weekly_all") }
+        VStack(alignment: .leading, spacing: 10) {
+            DeskHeader(symbol: "sparkle", tint: usageColor(0), title: "Claude", badge: store.plan.nonEmpty)
+            if rings.isEmpty {
+                Text(store.error ?? tr("Načítám…", "Loading…")).font(.system(size: 10.5)).opacity(0.7)
+                    .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+            } else {
+                HStack(alignment: .top, spacing: 8) {
+                    ForEach(rings) { DeskRing(item: $0, showForecast: store.error == nil) }
+                }.opacity(store.error == nil ? 1 : 0.45)
+                if let e = store.error {
+                    Label(e, systemImage: "exclamationmark.triangle.fill").labelStyle(TightLabel())
+                        .font(.system(size: 9.5)).lineLimit(2).opacity(0.8)
+                }
+            }
+        }
+    }
+}
+
+/// A compact Ring: the same colors and forecast, sized for the desktop card.
+struct DeskRing: View {
+    let item: LimitItem
+    var showForecast = true
+    var body: some View {
+        VStack(spacing: 5) {
+            ZStack {
+                Circle().stroke(Color.white.opacity(0.16), lineWidth: 6)
+                Circle().trim(from: 0, to: max(0.004, min(item.percent, 100) / 100))
+                    .stroke(usageColor(item.percent).gradient, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .shadow(color: usageColor(item.percent).opacity(0.5), radius: 4)
+                HStack(alignment: .firstTextBaseline, spacing: 1) {
+                    Text("\(Int(item.percent))").font(.system(size: 18, weight: .semibold, design: .rounded))
+                    Text("%").font(.system(size: 9, weight: .medium)).opacity(0.6)
+                }
+            }
+            .frame(width: 58, height: 58)
+            Text(item.label).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+            VStack(spacing: 1) {
+                Text(resetText(item.resetsAt)).font(.system(size: 9.5)).opacity(0.6)
+                if showForecast, let (text, short) = shortForecast(item) {
+                    Label(text, systemImage: short ? "exclamationmark.triangle.fill" : "checkmark")
+                        .font(.system(size: 9.5, weight: short ? .semibold : .regular))
+                        .foregroundStyle(short ? AnyShapeStyle(usageColor(90)) : AnyShapeStyle(Color.white.opacity(0.6)))
+                        .labelStyle(TightLabel())
+                }
+            }
+            .lineLimit(1).minimumScaleFactor(0.75)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// Open Claude Code sessions, the first `shown` of them; the rest as "+N more".
+struct DeskSessions: View {
+    let list: [SessionInfo]
+    let shown: Int
+
+    /// Working sessions first, then the waiting ones, each in the scanner's order.
+    static func ordered(_ s: [SessionInfo]) -> [SessionInfo] {
+        s.enumerated()
+            .sorted { ($0.element.status == "idle" ? 1 : 0, $0.offset) < ($1.element.status == "idle" ? 1 : 0, $1.offset) }
+            .map(\.element)
+    }
+
+    var body: some View {
+        let busy = list.filter { $0.status != "idle" }.count
+        VStack(alignment: .leading, spacing: 9) {
+            DeskHeader(symbol: "terminal.fill", tint: Color(red: 0.35, green: 0.9, blue: 0.5), title: "Sessions",
+                       badge: list.isEmpty ? nil : tr("aktivní \(busy)/\(list.count)", "active \(busy)/\(list.count)"),
+                       badgeTint: busy > 0 ? Color(red: 0.35, green: 0.9, blue: 0.5) : .white)
+            if list.isEmpty {
+                Text(tr("Žádná otevřená session", "No open sessions")).font(.system(size: 10.5)).opacity(0.6)
+            }
+            ForEach(list.prefix(shown)) { DeskSessionRow(s: $0) }
+            if list.count > shown {
+                Text(tr("+ \(list.count - shown) dalších v panelu", "+ \(list.count - shown) more in the panel"))
+                    .font(.system(size: 9.5)).opacity(0.5)
+            }
+        }
+    }
+}
+
+struct DeskSessionRow: View {
+    let s: SessionInfo
+    var statusText: String {
+        switch s.status {
+        case "busy": return tr("pracuje", "working")
+        case "shell": return tr("příkaz", "command")
+        case "idle": return tr("čeká ", "waiting ") + duration(Date().timeIntervalSince(s.updatedAt))
+        default: return s.status
+        }
+    }
+    var body: some View {
+        let hot = s.context.limit > 0 && s.contextLevel >= 1   // past the first context warning
+        let warn = ContextBar(s: s).color
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                StatusDot(status: s.status)
+                Text(s.name).font(.system(size: 11.5, weight: .semibold)).lineLimit(1).layoutPriority(1)
+                Spacer(minLength: 4)
+                if hot {
+                    Text("\(Int(s.contextPercent)) %").font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundStyle(warn).fixedSize()
+                }
+                Text(statusText).font(.system(size: 9.5)).opacity(0.6).lineLimit(1)
+            }
+            if s.context.limit > 0 { ContextBar(s: s).padding(.leading, 13) }
+        }
+        .padding(.horizontal, hot ? 6 : 0).padding(.vertical, hot ? 5 : 0)
+        .background(hot ? warn.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(hot ? warn.opacity(0.45) : .clear, lineWidth: 0.5))
+        .padding(.horizontal, hot ? -6 : 0)
+        .help(hot ? tr("Kontext \(Int(s.contextPercent)) % – na nový úkol nová session, jinak /compact",
+                       "Context \(Int(s.contextPercent))% – new task, new session; otherwise /compact") : s.folder)
+    }
+}
+
+/// Mac memory: used / total, pressure and swap; with room, the history and the top apps.
+struct DeskMemory: View {
+    @ObservedObject var store: UsageStore
+    var mode = DeskMemMode.full
     var body: some View {
         let m = store.mem
         let pc: Color = m.pressure >= 4 ? Color(red: 1, green: 0.38, blue: 0.35)
                       : m.pressure >= 2 ? Color(red: 1, green: 0.72, blue: 0.3) : Color(red: 0.35, green: 0.85, blue: 0.5)
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 6) {
-                Image(systemName: "memorychip").font(.system(size: 12, weight: .semibold)).foregroundStyle(pc)
-                Text(tr("Paměť", "Memory")).font(.system(size: 13, weight: .bold))
-                Spacer()
-                Text(m.pressureText).font(.system(size: 10, weight: .semibold))
-                    .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(pc.opacity(0.25), in: Capsule()).foregroundStyle(pc)
-            }
+        VStack(alignment: .leading, spacing: mode == .compact ? 6 : 9) {
+            DeskHeader(symbol: "memorychip", tint: pc, title: tr("Paměť", "Memory"), badge: m.pressureText, badgeTint: pc)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(String(format: "%.1f", Double(m.used) / 1_073_741_824))
-                    .font(.system(size: 30, weight: .semibold, design: .rounded))
-                Text("/ \(Int((Double(m.total) / 1_073_741_824).rounded())) GB").font(.system(size: 12)).opacity(0.6)
-                Spacer()
-                VStack(alignment: .trailing, spacing: 0) {
-                    Text(gb(m.swap)).font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .foregroundStyle(m.swap > 4_000_000_000 ? Color.orange : Color.white)
-                    Text("swap").font(.system(size: 9.5)).opacity(0.6)
-                }
+                    .font(.system(size: mode == .compact ? 18 : 24, weight: .semibold, design: .rounded))
+                Text("/ \(Int((Double(m.total) / 1_073_741_824).rounded())) GB").font(.system(size: 11)).opacity(0.6)
+                Spacer(minLength: 4)
+                Text(gb(m.swap)).font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(m.swap > 4_000_000_000 ? Color.orange : Color.white)
+                Text("swap").font(.system(size: 9.5)).opacity(0.6)
             }
-            MemSparkline(values: store.memHistory)
-            VStack(spacing: 4) {
-                ForEach(m.apps.prefix(4)) { a in
-                    HStack {
-                        Text(a.id).font(.system(size: 10.5)).lineLimit(1)
-                            .foregroundStyle(a.isClaudeCode ? usageColor(0) : Color.white)
-                        Spacer()
-                        Text(gb(a.bytes)).font(.system(size: 10.5, weight: .medium, design: .rounded))
+            if mode != .compact { MemSparkline(values: store.memHistory) }
+            if mode == .full {
+                VStack(spacing: 4) {
+                    ForEach(m.apps.prefix(3)) { a in
+                        HStack {
+                            Text(a.id).font(.system(size: 10.5)).lineLimit(1)
+                                .foregroundStyle(a.isClaudeCode ? usageColor(0) : Color.white)
+                            Spacer()
+                            Text(gb(a.bytes)).font(.system(size: 10.5, weight: .medium, design: .rounded))
+                        }
                     }
-                }
-            }.opacity(0.9)
-        }
-        .foregroundStyle(.white)
-        .padding(16)
-        .frame(width: 210)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .padding(10)
-        .contextMenu {
-            Button(tr("Skrýt widget paměti", "Hide memory widget")) { store.memDesktop = false }
-            Button(tr("Monitor aktivity", "Activity Monitor")) {
-                NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
+                }.opacity(0.9)
             }
         }
     }
@@ -2857,6 +3202,75 @@ struct NotificationSettings: View {
     }
 }
 
+/// The parts of the desktop card, top to bottom; each can be switched off.
+enum DeskPart: String, CaseIterable, Identifiable {
+    case limits, sessions, memory
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .limits: return tr("Limity plánu", "Plan limits")
+        case .sessions: return "Claude Code sessions"
+        case .memory: return tr("Paměť Macu", "Mac memory")
+        }
+    }
+    var note: String {
+        switch self {
+        case .limits: return tr("Session a týden s předpovědí", "Session and week with the forecast")
+        case .sessions: return tr("Stav a zaplnění kontextu", "Status and context fill")
+        case .memory: return tr("Využití, swap a největší aplikace", "Usage, swap and the top apps")
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .limits: return "gauge.with.dots.needle.67percent"
+        case .sessions: return "terminal.fill"
+        case .memory: return "memorychip"
+        }
+    }
+    var tint: Color {
+        switch self {
+        case .limits: return usageColor(0)
+        case .sessions: return .green
+        case .memory: return .blue
+        }
+    }
+}
+
+/// The desktop card on or off, and which of its parts it shows.
+struct DesktopCardSettings: View {
+    @ObservedObject var store: UsageStore
+    var body: some View {
+        SettingsCard {
+            SettingsRow(symbol: "macwindow", tint: .purple, title: tr("Karta na ploše", "Desktop card"),
+                        note: store.desktopCard && store.deskParts.isEmpty ? tr("Zapni aspoň jednu část", "Turn on at least one part")
+                                                                         : tr("Limity, sessions a paměť na ploše", "Limits, sessions and memory at a glance")) {
+                MiniSwitch(on: $store.desktopCard, label: tr("Karta na ploše", "Desktop card"))
+            }
+            RowDivider()
+            VStack(alignment: .leading, spacing: 0) {
+                SettingsRow(symbol: "arrow.up.left.and.arrow.down.right", tint: .indigo, title: tr("Velikost", "Size"),
+                            note: DeskSize.matching(store.deskSize) == nil
+                                ? tr("Vlastní (\(Int(store.deskSize.width)) × \(Int(store.deskSize.height))), tažením za roh karty",
+                                     "Custom (\(Int(store.deskSize.width)) × \(Int(store.deskSize.height))), from dragging the card's corner")
+                                : tr("Nebo táhni za pravý dolní roh karty", "Or drag the card's bottom-right corner")) { EmptyView() }
+                Picker("", selection: store.deskPreset) {
+                    ForEach(DeskSize.allCases) { Text($0.title).tag(Optional($0)) }
+                }
+                .pickerStyle(.segmented).labelsHidden().controlSize(.small).frame(maxWidth: .infinity)
+                .padding(.leading, 40).padding(.trailing, 10).padding(.bottom, 8)
+            }
+            .disabled(!store.desktopCard)
+            ForEach(DeskPart.allCases) { p in
+                RowDivider()
+                SettingsRow(symbol: p.symbol, tint: p.tint, title: p.title, note: p.note) {
+                    MiniSwitch(on: store.deskShows(p), label: p.title)
+                }
+                .disabled(!store.desktopCard)
+            }
+        }
+    }
+}
+
 /// The panel's settings page (gear in the header): what the menu bar shows, which sections the panel
 /// shows and in what order, and the switches that also live in the right-click menu.
 struct SettingsView: View {
@@ -2906,6 +3320,10 @@ struct SettingsView: View {
             NotificationSettings(store: store)
             Spacer().frame(height: 8)
 
+            groupTitle(tr("KARTA NA PLOŠE", "DESKTOP CARD"), tr("přetáhni ji kam chceš", "drag it anywhere"))
+            DesktopCardSettings(store: store)
+            Spacer().frame(height: 8)
+
             groupTitle(tr("OBECNÉ", "GENERAL"))
             SettingsCard {
                 if popover {
@@ -2920,11 +3338,6 @@ struct SettingsView: View {
                     Picker("", selection: $store.terminalApp) {
                         ForEach(store.installedTerminals, id: \.id) { Text($0.name).tag($0.id) }
                     }.pickerStyle(.menu).labelsHidden().controlSize(.small).fixedSize()
-                }
-                RowDivider()
-                SettingsRow(symbol: "macwindow", tint: .purple, title: tr("Paměť na ploše", "Memory on desktop"),
-                            note: tr("Malá karta s pamětí Macu", "A small card with Mac memory")) {
-                    MiniSwitch(on: $store.memDesktop)
                 }
                 RowDivider()
                 SettingsRow(symbol: "arrow.down.circle.fill", tint: .blue, title: tr("Kontrolovat aktualizace", "Check for updates"),
@@ -3215,10 +3628,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         get { UserDefaults.standard.string(forKey: "lastIconRect").map(NSRectFromString) }
         set { UserDefaults.standard.set(newValue.map(NSStringFromRect), forKey: "lastIconRect") }
     }
-    // desktop memory card
-    var memWindow: NSWindow?
-    var memHost: NSHostingView<MemoryWidget>?
-    var memBag: AnyCancellable?
+    // desktop card
+    var cardWindow: NSWindow?
+    var cardHost: NSHostingView<DesktopCard>?
+    var cardBag: AnyCancellable?
     // desktop mode (--desktop)
     var window: NSWindow!
     var host: NSHostingView<WidgetView>!
@@ -3226,6 +3639,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         if store.demo { store.loadDemo() }
         if CommandLine.arguments.contains("--desktop") { setUpDesktop() } else { setUpMenuBar() }
+        cardBag = store.objectWillChange.sink { [weak self] _ in
+            DispatchQueue.main.async { self?.syncDesktopCard() }
+        }
+        syncDesktopCard()
         if store.demo { return }
         watchdog.start()
         diag.notice("started \(appVersion), screens: \(Self.screensText())")
@@ -3236,10 +3653,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         store.setLaunchAtLoginState()
         Notifier.shared.setUp()
         Notifier.shared.onShowSession = { [weak self] sid in self?.showSession(sid) }
-        memBag = store.objectWillChange.sink { [weak self] _ in
-            DispatchQueue.main.async { self?.syncMemoryWindow() }
-        }
-        syncMemoryWindow()
         store.start()
     }
 
@@ -3429,13 +3842,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
-    // MARK: desktop memory card
+    // MARK: desktop card
 
-    func syncMemoryWindow() {
-        guard store.memDesktop else { memWindow?.orderOut(nil); return }
-        if memWindow == nil {
-            let host = NSHostingView(rootView: MemoryWidget(store: store))
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 230, height: 260), styleMask: [.borderless], backing: .buffered, defer: false)
+    /// Shows, hides and sizes the desktop card. Its saved position keeps the name of the memory-only
+    /// card it grew from, so an update leaves it where the user put it.
+    func syncDesktopCard() {
+        guard store.desktopCard, !store.deskParts.isEmpty else { cardWindow?.orderOut(nil); return }
+        if cardWindow == nil {
+            let host = NSHostingView(rootView: DesktopCard(store: store))
+            // the card has the size the user chose and only syncDesktopCard sizes the window, keeping
+            // its top-left corner: left to itself the hosting view resizes it from the bottom
+            host.sizingOptions = []
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 270, height: 260), styleMask: [.borderless], backing: .buffered, defer: false)
             w.contentView = host
             w.isOpaque = false
             w.backgroundColor = .clear
@@ -3446,14 +3864,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             w.setFrameAutosaveName("MemoryWidget")
             if !(w.setFrameUsingName("MemoryWidget") && w.frame.width > 10), let s = (NSScreen.screens.first { $0.localizedName.contains("Built-in") } ?? NSScreen.screens.first)?.visibleFrame {
                 // under the system widgets (calendar/weather + photos) in the left column
-                w.setFrame(NSRect(x: s.minX + 4, y: s.maxY - 370 - 260, width: 230, height: 260), display: false)
+                w.setFrame(NSRect(x: s.minX + 4, y: s.maxY - 370 - 260, width: 270, height: 260), display: false)
             }
-            memWindow = w; memHost = host
+            cardWindow = w; cardHost = host
         }
-        guard let w = memWindow, let host = memHost else { return }
-        host.layoutSubtreeIfNeeded()
-        let size = host.fittingSize
-        if size.width > 0, size.height > 0, size != w.frame.size {
+        guard let w = cardWindow else { return }
+        // the card's size plus the 10 pt margin around its glass
+        let size = CGSize(width: store.deskSize.width + 20, height: store.deskSize.height + 20)
+        if size != w.frame.size {
             let top = NSPoint(x: w.frame.minX, y: w.frame.maxY)
             w.setContentSize(size); w.setFrameTopLeftPoint(top)
         }
