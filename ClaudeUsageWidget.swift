@@ -2501,7 +2501,7 @@ struct DeskLimits: View {
                 }.opacity(store.error == nil ? 1 : 0.45)
                 if let e = store.error {
                     Label(e, systemImage: "exclamationmark.triangle.fill").labelStyle(TightLabel())
-                        .font(.system(size: 9.5)).lineLimit(2).opacity(0.8)
+                        .font(.system(size: 10)).lineLimit(2).opacity(0.8)
                 }
             }
         }
@@ -2522,17 +2522,17 @@ struct DeskRing: View {
                     .shadow(color: usageColor(item.percent).opacity(0.5), radius: 4)
                 HStack(alignment: .firstTextBaseline, spacing: 1) {
                     Text("\(Int(item.percent))").font(.system(size: 18, weight: .semibold, design: .rounded))
-                    Text("%").font(.system(size: 9, weight: .medium)).opacity(0.6)
+                    Text("%").font(.system(size: 10, weight: .medium)).opacity(0.6)
                 }
             }
             .frame(width: 58, height: 58)
             Text(item.label).font(.system(size: 11, weight: .semibold)).lineLimit(1)
             VStack(spacing: 1) {
-                Text(resetText(item.resetsAt)).font(.system(size: 9.5)).opacity(0.6)
+                Text(resetText(item.resetsAt)).font(.system(size: 10)).opacity(0.65)
                 if showForecast, let (text, short) = shortForecast(item) {
                     Label(text, systemImage: short ? "exclamationmark.triangle.fill" : "checkmark")
-                        .font(.system(size: 9.5, weight: short ? .semibold : .regular))
-                        .foregroundStyle(short ? AnyShapeStyle(usageColor(90)) : AnyShapeStyle(Color.white.opacity(0.6)))
+                        .font(.system(size: 10, weight: short ? .semibold : .regular))
+                        .foregroundStyle(short ? AnyShapeStyle(usageColor(90)) : AnyShapeStyle(Color.white.opacity(0.65)))
                         .labelStyle(TightLabel())
                 }
             }
@@ -2566,7 +2566,7 @@ struct DeskSessions: View {
             ForEach(list.prefix(shown)) { DeskSessionRow(s: $0) }
             if list.count > shown {
                 Text(tr("+ " + csCount(list.count - shown, "další", "další", "dalších") + " v panelu", "+ \(list.count - shown) more in the panel"))
-                    .font(.system(size: 9.5)).opacity(0.5)
+                    .font(.system(size: 10)).opacity(0.6)
             }
         }
     }
@@ -2594,7 +2594,7 @@ struct DeskSessionRow: View {
                     Text("\(Int(s.contextPercent)) %").font(.system(size: 10, weight: .bold, design: .rounded))
                         .foregroundStyle(warn).fixedSize()
                 }
-                Text(statusText).font(.system(size: 9.5)).opacity(0.6).lineLimit(1)
+                Text(statusText).font(.system(size: 10)).opacity(0.65).lineLimit(1)
             }
             if s.context.limit > 0 { ContextBar(s: s).padding(.leading, 13) }
         }
@@ -2623,7 +2623,7 @@ struct DeskMemory: View {
                 Spacer(minLength: 4)
                 Text(gb(m.swap)).font(.system(size: 12, weight: .semibold, design: .rounded))
                     .foregroundStyle(m.swap > 4_000_000_000 ? Color.orange : Color.white)
-                Text("swap").font(.system(size: 9.5)).opacity(0.6)
+                Text("swap").font(.system(size: 10)).opacity(0.6)
             }
             if mode != .compact { MemSparkline(values: store.memHistory) }
             if mode == .full {
@@ -3035,7 +3035,7 @@ struct SettingsRow<Control: View>: View {
             IconTile(symbol: symbol, tint: tint)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.system(size: 12))
-                if let note { Text(note).font(.system(size: 10)).opacity(0.55).fixedSize(horizontal: false, vertical: true) }
+                if let note { Text(note).font(.system(size: 10)).opacity(0.65).fixedSize(horizontal: false, vertical: true) }
             }
             Spacer(minLength: 8)
             control
@@ -3373,7 +3373,7 @@ struct SettingsView: View {
         HStack(alignment: .firstTextBaseline) {
             SectionTitle(text: text)
             Spacer()
-            if let hint { Text(hint).font(.system(size: 10)).opacity(0.45) }
+            if let hint { Text(hint).font(.system(size: 10)).opacity(0.6) }
         }.padding(.horizontal, 4)
     }
 
@@ -3391,7 +3391,7 @@ struct SettingsView: View {
                             Text(tr("Obojí", "Both")).tag("both")
                             Text(tr("Ikona", "Icon")).tag("icon")
                         }.pickerStyle(.segmented).labelsHidden().controlSize(.small).frame(maxWidth: .infinity)
-                        Text(menuBarHint).font(.system(size: 10)).opacity(0.55).fixedSize(horizontal: false, vertical: true)
+                        Text(menuBarHint).font(.system(size: 10)).opacity(0.65).fixedSize(horizontal: false, vertical: true)
                     }.padding(.horizontal, 10).padding(.vertical, 8)
                     RowDivider()
                     SettingsRow(symbol: "bolt.fill", tint: .green, title: tr("Pracující sessions", "Working sessions"),
@@ -3405,7 +3405,7 @@ struct SettingsView: View {
             groupTitle(tr("PANEL", "PANEL"), tr("přetáhni ☰ pro pořadí", "drag ☰ to reorder"))
             SectionOrderList(store: store)
             Text(tr("Kroužky limitů jsou vždy nahoře.", "The limit rings always stay on top."))
-                .font(.system(size: 10)).opacity(0.45).padding(.horizontal, 4)
+                .font(.system(size: 10)).opacity(0.6).padding(.horizontal, 4)
             Spacer().frame(height: 8)
 
             groupTitle(tr("NOTIFIKACE", "NOTIFICATIONS"))
@@ -3474,7 +3474,7 @@ struct SettingsView: View {
                 .opacity(store.appearanceIsDefault ? 0 : 1).disabled(store.appearanceIsDefault)
                 .help(tr("Menu bar, pořadí a viditelnost sekcí jako po instalaci", "Menu bar, section order and visibility as after install"))
                 Spacer()
-                Text("Claude usage widget \(appVersion)").font(.system(size: 10)).opacity(0.45)
+                Text("Claude usage widget \(appVersion)").font(.system(size: 10)).opacity(0.6)
             }.padding(.horizontal, 4).padding(.top, 6)
         }
     }
