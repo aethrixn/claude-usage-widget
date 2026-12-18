@@ -1386,12 +1386,13 @@ enum RemoteUsage {
         return (json["claudeAiOauth"] as? [String: Any], false)
     }
 
+    /// "max" + "default_claude_max_5x" → "Max 5x" (it read "Max · Max 5x"); another plan with a Max tier
+    /// keeps both, e.g. "Team · Max 5x".
     static func planName(_ sub: String?, _ tier: String?) -> String {
-        var s = (sub ?? "").capitalized
-        if let t = tier, let r = t.range(of: #"max_(\d+)x"#, options: .regularExpression) {
-            s += " · Max " + t[r].replacingOccurrences(of: "max_", with: "")
-        }
-        return s
+        let s = (sub ?? "").capitalized
+        guard let t = tier, let r = t.range(of: #"max_(\d+)x"#, options: .regularExpression) else { return s }
+        let max = "Max " + t[r].replacingOccurrences(of: "max_", with: "")
+        return s.isEmpty || s == "Max" ? max : s + " · " + max
     }
 
     /// The access token lives ~8 h; Claude Code refreshes it only when the CLI runs, and the desktop app
