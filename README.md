@@ -6,6 +6,7 @@
 
 [![macOS 26+](https://img.shields.io/badge/macOS-26%2B%20(Tahoe)-000000?logo=apple&logoColor=white)](#quick-start)
 [![Swift](https://img.shields.io/badge/Swift-SwiftUI-F05138?logo=swift&logoColor=white)](ClaudeUsageWidget.swift)
+[![Latest release](https://img.shields.io/github/v/release/jandolecekk/claude-usage-widget?label=download)](https://github.com/jandolecekk/claude-usage-widget/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Build](https://github.com/jandolecekk/claude-usage-widget/actions/workflows/build.yml/badge.svg?branch=clean)](https://github.com/jandolecekk/claude-usage-widget/actions/workflows/build.yml)
 
@@ -15,7 +16,11 @@
 
 </div>
 
-A small macOS menu bar app that shows how much of your Claude plan you have used, whether it will last until the reset, what your Claude Code sessions are doing, and how your Mac's memory is holding up.
+- **Know before you hit a limit.** Your 5-hour and weekly limits sit in the menu bar, with a forecast of whether they last until the reset at your current pace, and a notification before you run out.
+- **See what Claude Code is doing.** Open sessions with their status, context fill and cache state, and where this week's tokens went, by project and model.
+- **Nothing to set up.** It uses the Claude Code login you already have: no API key, no extra account, nothing to host. [Download it](#download-the-app) and open it.
+
+🔒 Everything stays on your Mac. The widget makes two kinds of network request: the plan limits from Anthropic's API and a daily update check on GitHub ([details](#where-the-data-comes-from)).
 
 The menu bar icon shows the current 5-hour session limit in % and the number of Claude Code sessions working right now (or the weekly limit, both, or just the icon: your choice in the settings). Click it, or press **⌃⌥U** anywhere, to open a Liquid Glass panel with the details.
 
@@ -127,7 +132,7 @@ Quit with the power button in the panel (desktop mode: right-click → *Quit wid
 
 </details>
 
-<details>
+<details id="where-the-data-comes-from">
 <summary><b>Where the data comes from</b></summary>
 
 <br>
