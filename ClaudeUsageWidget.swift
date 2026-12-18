@@ -1836,21 +1836,50 @@ func windowLength(_ l: LimitItem) -> TimeInterval { l.kind == "session" ? 5 * 36
 /// data yet). Session: the average since the window started. Weekly limits: the pace of the last 24 h
 /// from the stored history (once it covers 6 h), else the average since the week started.
 func limitHit(_ item: LimitItem, now: Date = Date()) -> Date? {
-    guard let reset = item.resetsAt, item.percent >= 1 else { return nil }
-    let elapsed = now.timeIntervalSince(reset.addingTimeInterval(-windowLength(item)))
-    var rate: Double?   // percent per second
+    guard let reset = item.resetsAt, item.percent >= 1, let r = limitPace(item, now: now) else { return nil }
+    guard r > 0 else { return .distantFuture }
+    let hitAt = now.addingTimeInterval((100 - item.percent) / r)
+    return hitAt >= reset ? .distantFuture : hitAt
+}
+
+/// The current pace in percent per second, as limitHit uses it (nil = not enough data yet).
+func limitPace(_ item: LimitItem, now: Date = Date()) -> Double? {
+    guard let reset = item.resetsAt else { return nil }
     if item.kind != "session",
        let first = LimitHistory.window(item).first(where: { $0.t >= now.addingTimeInterval(-86400) }),
        now.timeIntervalSince(first.t) >= 6 * 3600 {
-        rate = max(0, item.percent - first.p) / now.timeIntervalSince(first.t)
+        return max(0, item.percent - first.p) / now.timeIntervalSince(first.t)
     }
-    if rate == nil {
-        guard elapsed > (item.kind == "session" ? 600 : 6 * 3600) else { return nil }
-        rate = item.percent / elapsed
+    let elapsed = now.timeIntervalSince(reset.addingTimeInterval(-windowLength(item)))
+    guard elapsed > (item.kind == "session" ? 600 : 6 * 3600) else { return nil }
+    return item.percent / elapsed
+}
+
+/// How much of a weekly limit you can use a day so it lasts until the reset: what is left divided by
+/// the days left (fractional). With less than a day left, just what is left for the rest of the window.
+/// `over`: the current pace (the last 24 h, as the forecast) uses more than that.
+struct DailyBudget {
+    let perDay: Double      // percent a day; with under a day left, the same as `left`
+    let left: Double        // percent left until the reset
+    let lastDay: Bool       // under a day to the reset
+    let over: Bool
+
+    /// "≈ 13 % denně do resetu" / "≈ 13% a day to last"; `short` drops the tail (desktop card).
+    func text(short: Bool = false) -> String {
+        if lastDay { return short ? tr("zbývá \(Int(left)) %", "\(Int(left))% left") : tr("zbývá \(Int(left)) % do resetu", "\(Int(left))% left until reset") }
+        let n = perDay < 0.5 ? "< 1" : "≈ \(Int(perDay.rounded()))"
+        return short ? tr("\(n) % denně", "\(n)% a day") : tr("\(n) % denně do resetu", "\(n)% a day to last")
     }
-    guard let r = rate, r > 0 else { return .distantFuture }
-    let hitAt = now.addingTimeInterval((100 - item.percent) / r)
-    return hitAt >= reset ? .distantFuture : hitAt
+}
+
+func dailyBudget(_ item: LimitItem, now: Date = Date()) -> DailyBudget? {
+    guard item.kind != "session", item.percent < 100, let reset = item.resetsAt, reset > now else { return nil }
+    let left = 100 - item.percent
+    let days = reset.timeIntervalSince(now) / 86400
+    let perDay = days < 1 ? left : left / days
+    // the pace over the days left against what is left (the same as "runs out before the reset")
+    let over = limitPace(item, now: now).map { $0 * reset.timeIntervalSince(now) > left } ?? false
+    return DailyBudget(perDay: perDay, left: left, lastDay: days < 1, over: over)
 }
 
 /// One line under a ring or bar: whether this limit lasts until its reset at the current pace.
