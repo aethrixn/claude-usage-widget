@@ -211,37 +211,47 @@ enum HandoffSupport {
 
 /// A handoff file and the sessions on both sides of it: the one that wrote it and the one that continued.
 struct Handoff: Identifiable, Equatable {
-    let id: String          // the file's path
+    let id: String          // the file's absolute path
     let title: String
     let created: Date
     let cwd: String
+    /// Written to the end: no template placeholders left and unchanged for a while.
+    var ready = true
     var source: String?, sourceName: String?   // session id and name of the session that wrote it
     var next: String?, nextName: String?       // ... and of the first other session that picked it up
     var fileName: String { (id as NSString).lastPathComponent }
 }
 
 /// Finds handoffs in the folders of open sessions (`<cwd>/.claude/handoffs/*.md`, last 7 days) and links
-/// them to sessions through the transcripts: the session that mentions the file first wrote it (the skill
-/// prints its path), any later session that mentions it (a prompt naming it, or reading it) continues it.
-/// Each transcript is read once and then only what is appended, so a busy session costs little.
+/// them to sessions through the transcripts, by the file's full path:
+/// - the session that mentions it first wrote it (the skill prints the path it created);
+/// - the first other session that names it in a prompt or opens it with a tool continues the work.
+///   Tool output doesn't count there: listing the handoffs folder or another handoff's "most recent"
+///   line names files without picking them up.
+/// Each transcript is read once in chunks, then only what is appended, so busy sessions cost little.
 enum HandoffScanner {
+    private struct Mention { var first: Date; var picked: Date? }
     private struct Entry {
         var mtime: Date
         var link: Handoff
         var read: [String: UInt64] = [:]          // transcript path → bytes already searched
-        var mentions: [String: Date] = [:]        // session id → first mention
+        var mentions: [String: Mention] = [:]     // session id → its mentions
     }
+    private static let lock = NSLock()
     nonisolated(unsafe) private static var entries: [String: Entry] = [:]
     nonisolated(unsafe) private static var names: [String: (Date, String)] = [:]   // transcript path → (mtime, title)
     private static let iso: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f
     }()
+    /// How long a handoff must stay unchanged before it counts as written.
+    static let settle: TimeInterval = 45
 
     static func scan(_ sessions: [SessionInfo], now: Date = Date()) -> [Handoff] {
+        lock.lock(); defer { lock.unlock() }
         let fm = FileManager.default
         let projects = fm.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects")
         let live = Dictionary(sessions.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
-        var out: [Handoff] = [], seen = Set<String>()
+        var out: [Handoff] = []
         for cwd in Set(sessions.map(\.cwd)) {
             let dir = URL(fileURLWithPath: cwd).appendingPathComponent(".claude/handoffs")
             let files = ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
@@ -256,62 +266,114 @@ enum HandoffScanner {
                                                             includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
                 .filter { $0.pathExtension == "jsonl" }
             for (url, mtime) in files {
-                seen.insert(url.path)
-                var e = entries[url.path] ?? Entry(mtime: mtime, link: Handoff(id: url.path, title: title(of: url),
-                                                                               created: created(url, mtime), cwd: cwd))
-                if e.mtime != mtime { e.mtime = mtime; e.link = Handoff(id: url.path, title: title(of: url), created: e.link.created, cwd: cwd,
-                                                                         source: e.link.source, sourceName: e.link.sourceName,
-                                                                         next: e.link.next, nextName: e.link.nextName) }
-                if e.link.next == nil { link(&e, transcripts) }
-                e.link.sourceName = e.link.source.map { live[$0] ?? name(of: projects, cwd, $0) }
-                e.link.nextName = e.link.next.map { live[$0] ?? name(of: projects, cwd, $0) }
+                var e = entries[url.path] ?? Entry(mtime: .distantPast, link: Handoff(id: url.path, title: "", created: created(url, mtime), cwd: cwd))
+                if e.mtime != mtime {   // new or changed: read its title and whether it is still a template
+                    let (title, template) = read(url)
+                    e.mtime = mtime
+                    e.link = Handoff(id: url.path, title: title, created: e.link.created, cwd: cwd, ready: !template,
+                                     source: e.link.source, sourceName: e.link.sourceName, next: e.link.next, nextName: e.link.nextName)
+                }
+                var h = e.link
+                if h.next == nil { link(&e, transcripts); h = e.link }
+                h.ready = e.link.ready && now.timeIntervalSince(mtime) >= settle
+                h.sourceName = h.source.map { live[$0] ?? name(of: projects, cwd, $0) }
+                h.nextName = h.next.map { live[$0] ?? name(of: projects, cwd, $0) }
                 entries[url.path] = e
-                out.append(e.link)
+                out.append(h)
             }
         }
-        entries = entries.filter { seen.contains($0.key) }
+        // keep what was read for handoffs that still exist, also while no session is open in their folder
+        entries = entries.filter { now.timeIntervalSince($0.value.mtime) < 7 * 86400 && fm.fileExists(atPath: $0.key) }
+        let keep = Set(entries.values.flatMap(\.read.keys))
+        names = names.filter { keep.contains($0.key) }
         return out.sorted { $0.created > $1.created }
     }
 
-    /// Searches what is new in each transcript written since the handoff for its file name.
+    /// Searches what is new in each transcript written since the handoff for its full path.
     private static func link(_ e: inout Entry, _ transcripts: [URL]) {
-        let needle = Data(e.link.fileName.utf8)
+        let needle = Data(e.link.id.utf8)
         for t in transcripts {
             guard let m = try? t.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
                   m >= e.link.created.addingTimeInterval(-120) else { continue }
             let sid = t.deletingPathExtension().lastPathComponent
-            guard e.mentions[sid] == nil, let h = try? FileHandle(forReadingFrom: t) else { continue }
+            guard e.mentions[sid]?.picked == nil, let h = try? FileHandle(forReadingFrom: t) else { continue }
             defer { try? h.close() }
-            let from = e.read[t.path] ?? 0
-            try? h.seek(toOffset: from)
-            guard let data = try? h.readToEnd(), let lastNL = data.lastIndex(of: 0x0A) else { continue }
-            let chunk = data[data.startIndex...lastNL]
-            e.read[t.path] = from + UInt64(chunk.count)
-            guard let r = chunk.range(of: needle) else { continue }
-            let start = chunk[..<r.lowerBound].lastIndex(of: 0x0A).map { $0 + 1 } ?? chunk.startIndex
-            let end = chunk[r.upperBound...].firstIndex(of: 0x0A) ?? chunk.endIndex
-            let line = (try? JSONSerialization.jsonObject(with: Data(chunk[start..<end]))) as? [String: Any]
-            e.mentions[sid] = (line?["timestamp"] as? String).flatMap { iso.date(from: $0) } ?? m
+            let size = (try? h.seekToEnd()) ?? 0
+            var from = e.read[t.path] ?? 0
+            if size < from { from = 0; e.mentions[sid] = nil }   // rewritten or shorter: start over
+            var chunk = 4 << 20
+            while from < size {
+                try? h.seek(toOffset: from)
+                guard let data = try? h.read(upToCount: chunk), !data.isEmpty else { break }
+                guard let lastNL = data.lastIndex(of: 0x0A) else {
+                    // one line longer than the chunk (a big tool result): read more of it, up to 64 MB
+                    if data.count == chunk, chunk < 64 << 20 { chunk *= 2; continue }
+                    break   // the last line isn't finished yet: read it next time
+                }
+                let lines = data[data.startIndex...lastNL]
+                from += UInt64(lines.count)
+                var at = lines.startIndex
+                while let r = lines[at...].range(of: needle) {
+                    let start = lines[..<r.lowerBound].lastIndex(of: 0x0A).map { $0 + 1 } ?? lines.startIndex
+                    let end = lines[r.upperBound...].firstIndex(of: 0x0A) ?? lines.endIndex
+                    if let o = (try? JSONSerialization.jsonObject(with: Data(lines[start..<end]))) as? [String: Any] {
+                        let when = (o["timestamp"] as? String).flatMap { iso.date(from: $0) } ?? m
+                        var mention = e.mentions[sid] ?? Mention(first: when)
+                        if mention.picked == nil, picksUp(o, path: e.link.id) { mention.picked = when }
+                        e.mentions[sid] = mention
+                    }
+                    at = end
+                }
+                if e.mentions[sid]?.picked != nil { break }
+            }
+            e.read[t.path] = from
         }
-        let order = e.mentions.sorted { $0.value < $1.value }
-        e.link.source = order.first?.key
-        e.link.next = order.dropFirst().first?.key
+        let bySource = e.mentions.sorted { $0.value.first < $1.value.first }
+        e.link.source = bySource.first?.key
+        e.link.next = e.mentions.filter { $0.key != e.link.source && $0.value.picked != nil }
+            .min { $0.value.picked! < $1.value.picked! }?.key
     }
 
-    /// `# Handoff: <title>` (the skill's template) or the first heading, else the file name.
-    private static func title(of url: URL) -> String {
-        guard let h = try? FileHandle(forReadingFrom: url), let d = try? h.read(upToCount: 4096) else { return url.deletingPathExtension().lastPathComponent }
+    /// A prompt that names the handoff, or a tool call that uses it (Read, cat ...); not tool output.
+    private static func picksUp(_ o: [String: Any], path: String) -> Bool {
+        let content = (o["message"] as? [String: Any])?["content"]
+        switch o["type"] as? String {
+        case "user":
+            if let text = content as? String { return text.contains(path) }
+            return (content as? [[String: Any]])?.contains { $0["type"] as? String == "text" && ($0["text"] as? String)?.contains(path) == true } ?? false
+        case "assistant":
+            return (content as? [[String: Any]])?.contains { item in
+                guard item["type"] as? String == "tool_use", let input = item["input"],
+                      let d = try? JSONSerialization.data(withJSONObject: input), let s = String(data: d, encoding: .utf8) else { return false }
+                return s.replacingOccurrences(of: "\\/", with: "/").contains(path)
+            } ?? false
+        default:
+            return false
+        }
+    }
+
+    /// The title (`# Handoff: <title>` in the skill's template, or the first heading, else the file name)
+    /// and whether the file is still an unfilled template.
+    private static func read(_ url: URL) -> (String, Bool) {
+        let fallback = url.deletingPathExtension().lastPathComponent
+        guard let h = try? FileHandle(forReadingFrom: url), let d = try? h.read(upToCount: 512 << 10) else { return (fallback, true) }
         try? h.close()
-        let first = String(decoding: d, as: UTF8.self).split(separator: "\n").first { $0.hasPrefix("# ") }
-        guard var t = first.map({ String($0.dropFirst(2)) }) else { return url.deletingPathExtension().lastPathComponent }
+        let text = String(decoding: d, as: UTF8.self)
+        let template = text.contains("[TODO:") || text.contains("[TASK_TITLE")
+        guard var t = text.split(separator: "\n").first(where: { $0.hasPrefix("# ") }).map({ String($0.dropFirst(2)) }) else {
+            return (fallback, template)
+        }
         if t.lowercased().hasPrefix("handoff:") { t = String(t.dropFirst(8)) }
-        return t.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "`", with: "")
+        t = t.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "`", with: "")
+        return (t.isEmpty ? fallback : t, template)
     }
 
-    /// The skill names files `YYYY-MM-DD-HHMMSS-<slug>.md`; otherwise the file's modification time.
+    /// When the file was made: its creation date, or the time in its name (the skill names files
+    /// `YYYY-MM-DD-HHMMSS-<slug>.md`) when that is earlier, else the modification time.
     private static func created(_ url: URL, _ mtime: Date) -> Date {
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd-HHmmss"; f.locale = Locale(identifier: "en_US_POSIX")
-        return f.date(from: String(url.lastPathComponent.prefix(17))) ?? mtime
+        let birth = (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? mtime
+        return min(birth, f.date(from: String(url.lastPathComponent.prefix(17))) ?? birth)
     }
 
     /// A closed session's name: the last title in its transcript (set by you, the app or Claude Code).
@@ -1019,7 +1081,7 @@ final class UsageStore: ObservableObject {
 
     /// A session just wrote a handoff nobody picked up yet: say so, with the prompt to continue.
     func handoffAlerts(_ handoffs: [Handoff], _ list: [SessionInfo], now: Date = Date()) {
-        for h in handoffs where h.next == nil && now.timeIntervalSince(h.created) < 30 * 60 {
+        for h in handoffs where h.ready && h.next == nil && now.timeIntervalSince(h.created) < 30 * 60 {
             guard let src = list.first(where: { $0.id == h.source }) else { continue }
             Notifier.shared.send(.handoff, key: "handoff-\(h.id)",
                                  title: tr("Handoff připraven: \(src.name)", "Handoff ready: \(src.name)"),
@@ -2234,6 +2296,8 @@ struct SessionRow: View {
             if let h = handedOff {
                 if let next = h.nextName {
                     HandoffLine(icon: "arrow.right.circle", text: tr("Předáno do „\(next)“", "Handed off to “\(next)”"), h: h)
+                } else if !h.ready {
+                    HandoffLine(icon: "pencil.and.list.clipboard", text: tr("Handoff se zapisuje…", "Writing the handoff…"), h: h)
                 } else {
                     HStack(spacing: 6) {
                         HandoffLine(icon: "doc.badge.arrow.up", text: tr("Handoff připraven", "Handoff ready"), h: h, tint: .green)
@@ -3438,7 +3502,7 @@ struct Main {
             let handoffs = HandoffScanner.scan(sessions)
             print(String(format: "handoffs (%.2f s):", Date().timeIntervalSince(hs)))
             for h in handoffs {
-                print("  \(h.fileName)\t\(h.title)\n    from \(h.sourceName ?? "?") → \(h.nextName ?? "not picked up yet")")
+                print("  \(h.fileName)\t\(h.ready ? "" : "[being written] ")\(h.title)\n    from \(h.sourceName ?? "?") → \(h.nextName ?? "not picked up yet")")
             }
             print("today \(compact(local.todayTokens)) tok, week \(compact(local.weekTokens))")
             print("7 days by project: " + local.byProject.prefix(8).map { "\($0.id) \(compact($0.tokens))" }.joined(separator: ", "))
