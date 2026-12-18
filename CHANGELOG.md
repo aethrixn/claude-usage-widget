@@ -8,6 +8,12 @@ The version lives in `appVersion` at the top of `ClaudeUsageWidget.swift`; `buil
 - **Runs on macOS 15 (Sequoia)**, not only on macOS 26 (Tahoe). One build runs on both: on macOS 26 the desktop card and the `--desktop` panel keep their Liquid Glass; on macOS 15 they get a dark translucent background with a thin light edge, so the white text stays readable. `install.sh` and the install skill accept macOS 15, and the downloadable zip runs there too.
 - CI runs the app built on macOS 26 on a macOS 15 runner as well (`--version`, `--dump` and the demo).
 
+## 1.5.2 — 2026-12-18
+
+### Changed
+- Small text is larger and easier to read on the glass: session sub-lines, context bar labels, handoff lines, subagent rows, section titles, the memory legend and the footer in the panel, the reset, forecast and status labels on the desktop card, and the notes in the settings go from 9–9.5 pt to 10 pt, and the faintest of it is less faint. Nothing new gets cut off: the subagent name takes the room the numbers leave, the handoff advice keeps its full `/session-handoff` button, and the sessions header still fits "4 otevřené · 2 aktivní" in Czech.
+- The README image shows the top of the panel with the handoff lines next to the desktop card; the settings and desktop card images are re-rendered with the new text.
+
 ## 1.5.1 — 2026-12-18
 
 ### Fixed
