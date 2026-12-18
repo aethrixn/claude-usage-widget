@@ -1010,7 +1010,7 @@ final class UsageStore: ObservableObject {
             for level in [1, 2] where s.contextLevel >= level {
                 Notifier.shared.send(.context, key: "ctx-\(s.id)-\(level)",
                                      title: tr("Kontext \(s.name): \(Int(s.contextPercent)) %", "Context \(s.name): \(Int(s.contextPercent))%"),
-                                     body: contextAdvice(s), session: s.id, copy: s.handoffCommand)
+                                     body: contextAdvice(s), session: s.id, copy: s.handoffCommand ?? "/compact")
             }
         }
         lastStatus = Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0.status) })
