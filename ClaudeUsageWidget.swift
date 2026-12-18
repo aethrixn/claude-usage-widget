@@ -1495,7 +1495,8 @@ enum RemoteUsage {
             return .success(Result(limits: items,
                                    plan: planName(c["subscriptionType"] as? String, c["rateLimitTier"] as? String)))
         } catch {
-            return .failure(WidgetError(message: "Offline"))
+            return .failure(WidgetError(message: tr("Anthropic není dostupný (offline?). Zkusím to znovu za 5 min.",
+                                                    "Can't reach Anthropic (offline?). Trying again in 5 min.")))
         }
     }
 }
