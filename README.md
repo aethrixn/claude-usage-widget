@@ -119,7 +119,7 @@ Quit with the power button in the panel (desktop mode: right-click → *Quit wid
   <img src="docs/desktop-card.png" alt="The desktop card at medium size: session and weekly limit rings with forecasts and Mac memory on the left, four Claude Code sessions with context bars on the right (one at 74 % highlighted)" width="512">
 - **Usage · 7 days**: switch between *Projects* and *Models*. Shares are of all tokens, cache included, like the numbers above it; the five largest are shown, the rest as *other*.
 - **Right-click the panel**: refresh, settings, language, turn the ⌃⌥U shortcut off or on, open at login, update check on or off, the version, quit.
-- Plan limits refresh every 5 minutes and right after the Mac wakes, sessions and memory every 10 seconds.
+- Plan limits refresh every 5 minutes, right after the Mac wakes and when you open the panel (at most once in 45 s), sessions and memory every 10 seconds.
 
 ## Claude Code status line
 
