@@ -1318,6 +1318,7 @@ final class UsageStore: ObservableObject {
                 case .success(let r):
                     diag.notice("limits: \(r.limits.map { "\($0.kind) \(Int($0.percent))%" }.joined(separator: ", "))")
                     LimitHistory.record(r.limits)
+                    LimitsCache.write(r.limits, plan: r.plan)   // for --statusline
                     self.limits = r.limits; self.plan = r.plan
                     self.updated = Date(); self.error = nil; self.needsLogin = false
                     self.limitAlerts()
@@ -1827,6 +1828,47 @@ enum LimitHistory {
         guard let reset = l.resetsAt else { return [] }
         let start = reset.addingTimeInterval(-windowLength(l))
         return (data[key(l)] ?? []).filter { $0.t >= start }
+    }
+}
+
+/// The last fetched plan limits in ~/Library/Application Support/ClaudeUsage/limits.json, written by the
+/// running widget after each successful fetch, so `--statusline` (run by Claude Code after every message)
+/// shows them without its own API call. Percents, reset times and forecasts only: no token, no account.
+enum LimitsCache {
+    struct Limit: Codable {
+        let kind: String
+        let model: String?
+        let percent: Double
+        let resetsAt: Date?
+        /// When it runs out at the current pace; nil when it lasts until the reset or there is no forecast yet.
+        let runsOutAt: Date?
+    }
+    struct File: Codable {
+        var format = 1
+        let fetchedAt: Date
+        let plan: String
+        let limits: [Limit]
+    }
+
+    static let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("ClaudeUsage/limits.json")
+
+    static func write(_ items: [LimitItem], plan: String, at now: Date = Date()) {
+        let limits = items.map { l -> Limit in
+            let hit = limitHit(l, now: now)
+            return Limit(kind: l.kind, model: l.model, percent: l.percent, resetsAt: l.resetsAt,
+                         runsOutAt: hit == .distantFuture ? nil : hit)
+        }
+        let enc = JSONEncoder(); enc.dateEncodingStrategy = .secondsSince1970; enc.outputFormatting = .sortedKeys
+        guard let d = try? enc.encode(File(fetchedAt: now, plan: plan, limits: limits)) else { return }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? d.write(to: url, options: .atomic)
+    }
+
+    static func read(from url: URL = url) -> File? {
+        guard let d = try? Data(contentsOf: url) else { return nil }
+        let dec = JSONDecoder(); dec.dateDecodingStrategy = .secondsSince1970
+        return try? dec.decode(File.self, from: d)
     }
 }
 
