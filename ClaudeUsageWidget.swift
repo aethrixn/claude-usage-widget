@@ -277,11 +277,22 @@ func L(_ key: String, _ args: LArg...) -> String {
     }.joined()
 }
 
-extension Lang {
-    /// The CZ/EN switch in the panel header.
-    static var english: Bool {
-        get { current == "en" }
-        set { saved = newValue ? "en" : "cs" }
+extension Date {
+    /// A date or time in the chosen language (and the system's region): "14:05", "18. 12. 2026 14:05".
+    func shown(date: Date.FormatStyle.DateStyle = .omitted, time: Date.FormatStyle.TimeStyle = .shortened) -> String {
+        formatted(Date.FormatStyle(date: date, time: time).locale(Lang.locale))
+    }
+}
+
+/// The language choices as an inline picker: "System (…)" and every language by its own name.
+/// Used in the panel header's globe menu, the panel's context menu and the settings.
+struct LanguagePicker: View {
+    @ObservedObject var store: UsageStore
+    var body: some View {
+        Picker(L("Language"), selection: $store.language) {
+            Text(L("System (%@)", Lang.name(Lang.systemChoice))).tag(String?.none)
+            ForEach(Lang.choices, id: \.self) { Text(Lang.name($0)).tag(String?.some($0)) }
+        }
     }
 }
 
@@ -1259,7 +1270,8 @@ final class UsageStore: ObservableObject {
 
     @Published var notificationsOn = Notifier.shared.enabled { didSet { Notifier.shared.enabled = notificationsOn } }
     // refresh() re-creates error texts in the new language
-    @Published var english = Lang.english { didSet { Lang.english = english; refresh() } }
+    /// The chosen UI language (a code from `Lang.choices`); nil follows the system.
+    @Published var language = Lang.saved { didSet { Lang.saved = language; refresh() } }
     private var lastStatus: [String: String] = [:]
     private var busySince: [String: Date] = [:]   // sessionId → when it last started working
 
@@ -1596,7 +1608,7 @@ enum RemoteUsage {
     nonisolated(unsafe) private static var rateLimitedUntil: Date?
 
     static func rateLimited(_ until: Date) -> WidgetError {
-        let at = until.formatted(date: .omitted, time: .shortened)
+        let at = until.shown()
         return WidgetError(message: L("Claude is rate-limiting usage requests (429). Trying again at %@.", at))
     }
 
@@ -1874,7 +1886,7 @@ func resetText(_ d: Date?) -> String {
         let left = h > 0 ? L("%d h %d min", h, m) : L("%d min", m)
         return L("resets in %@", left)
     }
-    let f = DateFormatter(); f.locale = Locale(identifier: Lang.english ? "en_US" : "cs_CZ"); f.dateFormat = "EEE H:mm"
+    let f = DateFormatter(); f.locale = Lang.locale; f.dateFormat = "EEE H:mm"
     return L("resets %@", f.string(from: d))
 }
 
@@ -2112,7 +2124,7 @@ enum StatusLine {
             parts.append(s)
         }
 
-        let f = DateFormatter(); f.locale = Locale(identifier: Lang.english ? "en_US" : "cs_CZ")
+        let f = DateFormatter(); f.locale = Lang.locale
         guard let cache else {
             parts.append(paint(L("limits ? (start ClaudeUsage)"), .dim))
             return parts.joined(separator: " · ")
@@ -2215,8 +2227,8 @@ func dailyBudget(_ item: LimitItem, now: Date = Date()) -> DailyBudget? {
 func shortForecast(_ item: LimitItem) -> (String, Bool)? {
     guard let hit = limitHit(item) else { return nil }
     if hit == .distantFuture { return (L("lasts at this pace"), false) }
-    if item.kind == "session" { return (L("runs out at %@", hit.formatted(date: .omitted, time: .shortened)), true) }
-    let f = DateFormatter(); f.locale = Locale(identifier: Lang.english ? "en_US" : "cs_CZ"); f.dateFormat = "EEE H:mm"
+    if item.kind == "session" { return (L("runs out at %@", hit.shown()), true) }
+    let f = DateFormatter(); f.locale = Lang.locale; f.dateFormat = "EEE H:mm"
     return (L("runs out %@", f.string(from: hit)), true)
 }
 
@@ -2224,9 +2236,9 @@ func forecast(_ item: LimitItem) -> String? {
     guard let hit = limitHit(item) else { return nil }
     if hit == .distantFuture { return L("At this pace you'll last until the reset") }
     if item.kind == "session" {
-        return L("At this pace you'll hit the limit at %@", hit.formatted(date: .omitted, time: .shortened))
+        return L("At this pace you'll hit the limit at %@", hit.shown())
     }
-    let f = DateFormatter(); f.locale = Locale(identifier: Lang.english ? "en_US" : "cs_CZ"); f.dateFormat = "EEE H:mm"
+    let f = DateFormatter(); f.locale = Lang.locale; f.dateFormat = "EEE H:mm"
     let name = item.model.map { L("the weekly %@ limit", $0) } ?? L("the weekly limit")
     return L("At this pace %@ runs out on %@", name, f.string(from: hit))
 }
@@ -2343,7 +2355,7 @@ struct StaleBanner: View {
     let updated: Date?
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Label(updated.map { L("Limits are from %@", $0.formatted(date: .abbreviated, time: .shortened)) }
+            Label(updated.map { L("Limits are from %@", $0.shown(date: .abbreviated)) }
                     ?? L("Limits are out of date"),
                   systemImage: "exclamationmark.triangle.fill")
                 .font(.system(size: 11, weight: .semibold))
@@ -3830,10 +3842,7 @@ struct SettingsView: View {
                 }
                 RowDivider()
                 SettingsRow(symbol: "globe", tint: .teal, title: L("Language")) {
-                    Picker("", selection: $store.english) {
-                        Text("Čeština").tag(false)
-                        Text("English").tag(true)
-                    }.pickerStyle(.segmented).labelsHidden().controlSize(.mini).fixedSize()
+                    LanguagePicker(store: store).pickerStyle(.menu).labelsHidden().controlSize(.small).fixedSize()
                 }
             }
 
@@ -3968,9 +3977,12 @@ struct WidgetView: View {
                     Image(systemName: store.notificationsOn ? "bell.fill" : "bell.slash").font(.system(size: 11, weight: .semibold))
                 }.buttonStyle(.plain).opacity(0.6).help(store.notificationsOn ? L("Notifications on") : L("Notifications off"))
                 .accessibilityLabel(L("Notifications")).accessibilityValue(store.notificationsOn ? L("on") : L("off"))
-                Button { store.english.toggle() } label: {
-                    Text(store.english ? "CZ" : "EN").font(.system(size: 10, weight: .bold))
-                }.buttonStyle(.plain).opacity(0.6).help((Lang.english ? "Přepnout do češtiny" : "Switch to English")).accessibilityLabel((Lang.english ? "Přepnout do češtiny" : "Switch to English"))
+                Menu {
+                    LanguagePicker(store: store).pickerStyle(.inline)
+                } label: {
+                    Image(systemName: "globe").font(.system(size: 11, weight: .semibold))
+                }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                .opacity(0.6).help(L("Language")).accessibilityLabel(L("Language"))
                 if popover {
                     Button { NSApp.terminate(nil) } label: {
                         Image(systemName: "power").font(.system(size: 11, weight: .semibold))
@@ -4025,7 +4037,7 @@ struct WidgetView: View {
                 if let e = store.error, !rings.isEmpty {
                     Label(e, systemImage: "exclamationmark.triangle.fill").font(.system(size: 10))
                 } else if let u = store.updated {
-                    Text(L("updated %@", u.formatted(date: .omitted, time: .shortened))).font(.system(size: 10))
+                    Text(L("updated %@", u.shown())).font(.system(size: 10))
                 }
             }.opacity(0.6)
             }
@@ -4037,7 +4049,7 @@ struct WidgetView: View {
         .contextMenu {
             Button(L("Refresh")) { store.refresh() }
             Button(L("Settings…")) { store.settingsOpen = true }
-            Button((Lang.english ? "Přepnout do češtiny" : "Switch to English")) { store.english.toggle() }
+            Menu(L("Language")) { LanguagePicker(store: store).pickerStyle(.inline) }
             if popover {
                 Button(store.hotKeyTaken ? L("Shortcut ⌃⌥U is taken by another app")
                        : store.hotKeyOn ? L("Turn off shortcut ⌃⌥U")
