@@ -511,8 +511,18 @@ final class UsageStore: ObservableObject {
     /// NSScreen.main is the screen of the key window, which can be another display: the popover then
     /// outgrows the icon's screen and AppKit moves it elsewhere.
     @Published var popoverMaxHeight: CGFloat = 700
-    @Published var memDesktop = UserDefaults.standard.object(forKey: "memDesktop") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(memDesktop, forKey: "memDesktop") }
+    /// The glass card on the desktop (the key is from when it showed only memory) and the parts of it
+    /// the user turned off (DeskPart raw values). No parts left = no card.
+    @Published var desktopCard = UserDefaults.standard.object(forKey: "memDesktop") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(desktopCard, forKey: "memDesktop") }
+    }
+    @Published var deskHidden = Set(UserDefaults.standard.stringArray(forKey: "deskHidden") ?? []) {
+        didSet { UserDefaults.standard.set(deskHidden.sorted(), forKey: "deskHidden") }
+    }
+    var deskParts: [DeskPart] { DeskPart.allCases.filter { !deskHidden.contains($0.rawValue) } }
+    func deskShows(_ p: DeskPart) -> Binding<Bool> {
+        Binding(get: { !self.deskHidden.contains(p.rawValue) },
+                set: { on in if on { self.deskHidden.remove(p.rawValue) } else { self.deskHidden.insert(p.rawValue) } })
     }
     private var scanningMem = false
 
@@ -1759,9 +1769,9 @@ struct MemorySection: View {
                 }
             }
             HStack {
-                Text(tr("Widget paměti na ploše", "Memory widget on desktop"))
+                Text(tr("Karta na ploše", "Desktop card"))
                 Spacer()
-                MiniSwitch(on: $store.memDesktop, label: tr("Widget paměti na ploše", "Memory widget on desktop"))
+                MiniSwitch(on: $store.desktopCard, label: tr("Karta na ploše", "Desktop card"))
             }.font(.system(size: 10.5))
         }
     }
@@ -1818,7 +1828,7 @@ struct MemoryWidget: View {
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .padding(10)
         .contextMenu {
-            Button(tr("Skrýt widget paměti", "Hide memory widget")) { store.memDesktop = false }
+            Button(tr("Skrýt widget paměti", "Hide memory widget")) { store.desktopCard = false }
             Button(tr("Monitor aktivity", "Activity Monitor")) {
                 NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
             }
@@ -2336,6 +2346,61 @@ struct NotificationSettings: View {
     }
 }
 
+/// The parts of the desktop card, top to bottom; each can be switched off.
+enum DeskPart: String, CaseIterable, Identifiable {
+    case limits, sessions, memory
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .limits: return tr("Limity plánu", "Plan limits")
+        case .sessions: return "Claude Code sessions"
+        case .memory: return tr("Paměť Macu", "Mac memory")
+        }
+    }
+    var note: String {
+        switch self {
+        case .limits: return tr("Session a týden s předpovědí", "Session and week with the forecast")
+        case .sessions: return tr("Stav a zaplnění kontextu", "Status and context fill")
+        case .memory: return tr("Využití, swap a největší aplikace", "Usage, swap and the top apps")
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .limits: return "gauge.with.dots.needle.67percent"
+        case .sessions: return "terminal.fill"
+        case .memory: return "memorychip"
+        }
+    }
+    var tint: Color {
+        switch self {
+        case .limits: return usageColor(0)
+        case .sessions: return .green
+        case .memory: return .blue
+        }
+    }
+}
+
+/// The desktop card on or off, and which of its parts it shows.
+struct DesktopCardSettings: View {
+    @ObservedObject var store: UsageStore
+    var body: some View {
+        SettingsCard {
+            SettingsRow(symbol: "macwindow", tint: .purple, title: tr("Karta na ploše", "Desktop card"),
+                        note: store.desktopCard && store.deskParts.isEmpty ? tr("Zapni aspoň jednu část", "Turn on at least one part")
+                                                                         : tr("Limity, sessions a paměť na ploše", "Limits, sessions and memory at a glance")) {
+                MiniSwitch(on: $store.desktopCard, label: tr("Karta na ploše", "Desktop card"))
+            }
+            ForEach(DeskPart.allCases) { p in
+                RowDivider()
+                SettingsRow(symbol: p.symbol, tint: p.tint, title: p.title, note: p.note) {
+                    MiniSwitch(on: store.deskShows(p), label: p.title)
+                }
+                .disabled(!store.desktopCard)
+            }
+        }
+    }
+}
+
 /// The panel's settings page (gear in the header): what the menu bar shows, which sections the panel
 /// shows and in what order, and the switches that also live in the right-click menu.
 struct SettingsView: View {
@@ -2385,6 +2450,10 @@ struct SettingsView: View {
             NotificationSettings(store: store)
             Spacer().frame(height: 8)
 
+            groupTitle(tr("KARTA NA PLOŠE", "DESKTOP CARD"), tr("přetáhni ji kam chceš", "drag it anywhere"))
+            DesktopCardSettings(store: store)
+            Spacer().frame(height: 8)
+
             groupTitle(tr("OBECNÉ", "GENERAL"))
             SettingsCard {
                 if popover {
@@ -2399,11 +2468,6 @@ struct SettingsView: View {
                     Picker("", selection: $store.terminalApp) {
                         ForEach(store.installedTerminals, id: \.id) { Text($0.name).tag($0.id) }
                     }.pickerStyle(.menu).labelsHidden().controlSize(.small).fixedSize()
-                }
-                RowDivider()
-                SettingsRow(symbol: "macwindow", tint: .purple, title: tr("Paměť na ploše", "Memory on desktop"),
-                            note: tr("Malá karta s pamětí Macu", "A small card with Mac memory")) {
-                    MiniSwitch(on: $store.memDesktop)
                 }
                 RowDivider()
                 SettingsRow(symbol: "arrow.down.circle.fill", tint: .blue, title: tr("Kontrolovat aktualizace", "Check for updates"),
@@ -2897,7 +2961,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     // MARK: desktop memory card
 
     func syncMemoryWindow() {
-        guard store.memDesktop else { memWindow?.orderOut(nil); return }
+        guard store.desktopCard else { memWindow?.orderOut(nil); return }
         if memWindow == nil {
             let host = NSHostingView(rootView: MemoryWidget(store: store))
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 230, height: 260), styleMask: [.borderless], backing: .buffered, defer: false)
