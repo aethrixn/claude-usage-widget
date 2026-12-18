@@ -161,10 +161,40 @@ struct ContextInfo {
     var cacheTTL: TimeInterval = 300
 }
 
-/// Context window per model. Not stored in the logs: 1M is what Claude Code uses for the 5.x Opus/Fable/Sonnet
-/// models here (sessions reached 966k, auto-compact fired at 976k); Haiku stays at 200k.
+/// Context window per model. Not stored in the logs. An `autoCompactWindow` set for the model in
+/// `~/.claude/settings.json` (`modelSettings`) wins; otherwise 1M, what Claude Code uses for the 5.x
+/// Opus/Fable/Sonnet models (sessions reached 966k, auto-compact fired at 976k), and 200k for Haiku.
 func contextLimit(for model: String) -> Int {
-    model.contains("haiku") ? 200_000 : 1_000_000
+    if let w = ClaudeSettings.autoCompactWindow(for: model) { return w }
+    return model.contains("haiku") ? 200_000 : 1_000_000
+}
+
+/// The parts of Claude Code's `~/.claude/settings.json` the widget uses, re-read when the file changes.
+enum ClaudeSettings {
+    private static let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/settings.json")
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var cached: (Date, [String: Int])?
+
+    /// `modelSettings.<key>.autoCompactWindow`; the longest key contained in the model id wins,
+    /// so `claude-fable-5-2` beats `claude-fable-5`.
+    static func autoCompactWindow(for model: String) -> Int? {
+        windows().filter { model.contains($0.key) }.max { $0.key.count < $1.key.count }?.value
+    }
+
+    private static func windows() -> [String: Int] {
+        lock.lock(); defer { lock.unlock() }
+        let mtime = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+        if let c = cached, c.0 == mtime { return c.1 }
+        var out: [String: Int] = [:]
+        if let d = try? Data(contentsOf: url), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+           let ms = o["modelSettings"] as? [String: Any] {
+            for (k, v) in ms {
+                if let w = ((v as? [String: Any])?["autoCompactWindow"] as? NSNumber)?.intValue, w > 0 { out[k] = w }
+            }
+        }
+        cached = (mtime, out)
+        return out
+    }
 }
 
 enum SessionScanner {
