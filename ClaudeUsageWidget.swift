@@ -3559,7 +3559,9 @@ struct WidgetView: View {
             if let r = store.newRelease { UpdateBanner(release: r) }
 
             HStack {
-                Text(store.local.topModel).font(.system(size: 10))
+                if store.local.topModel != "—" {
+                    Text(tr("Dnes hlavně \(store.local.topModel)", "Mostly \(store.local.topModel) today")).font(.system(size: 10)).lineLimit(1)
+                }
                 Spacer()
                 if let e = store.error, !rings.isEmpty {
                     Label(e, systemImage: "exclamationmark.triangle.fill").font(.system(size: 10))
