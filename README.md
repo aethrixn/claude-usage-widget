@@ -24,7 +24,7 @@
 
 The menu bar icon shows the current 5-hour session limit in % and the number of Claude Code sessions working right now (or the weekly limit, both, or just the icon: your choice in the settings). Click it, or press **⌃⌥U** anywhere, to open a Liquid Glass panel with the details.
 
-> 🇨🇿 / 🇬🇧 The UI follows your system language: Czech on a Czech system, English otherwise. Switch with the **CZ / EN** button in the panel header (or in the settings); the choice is remembered.
+> 🌐 **Languages:** English, Czech. The widget follows your system language when it has it, English otherwise; pick another in the globe menu in the panel header or in Settings → General. **Help translate it:** a language is one JSON file, see [Localizations/README.md](Localizations/README.md).
 
 ## Features
 
@@ -110,7 +110,7 @@ Quit with the power button in the panel (desktop mode: right-click → *Quit wid
   - *Panel*: the sections under the limit rings, in the order the panel shows them. Drag a row by its ☰ handle to move it (or right-click it → *Move up*, *Move down*, *Move to top*, *Move to bottom*) and switch off what you don't need: week progress, limits per model, Claude Code today, projects and models, tips, sessions, Mac memory. The rings always stay on top.
   - *Notifications*: each kind on or off, the limit warnings, when a finished session counts, quiet hours and a test notification ([details](#notifications)).
   - *Desktop card*: the card on or off, its size (small, medium, large, or whatever you dragged it to) and which parts it shows: plan limits, Claude Code sessions, Mac memory.
-  - *General*: the ⌃⌥U shortcut, the terminal for *Open in Terminal* (Terminal, iTerm, Ghostty, Warp or WezTerm, whichever are installed), the update check, open at login, language.
+  - *General*: the ⌃⌥U shortcut, the terminal for *Open in Terminal* (Terminal, iTerm, Ghostty, Warp or WezTerm, whichever are installed), the update check, open at login, the language (System or any translation).
   - *Default look* (bottom left, shown once you change something) puts the menu bar and the sections back as they were after install.
 
   <img src="docs/settings.png" alt="The settings page: a menu bar preview with Session / Week / Both / Icon, the panel sections with drag handles and switches, the notifications, the desktop card's size and parts, and the general switches" width="436">
@@ -118,7 +118,7 @@ Quit with the power button in the panel (desktop mode: right-click → *Quit wid
 
   <img src="docs/desktop-card.png" alt="The desktop card at medium size: session and weekly limit rings with forecasts and Mac memory on the left, four Claude Code sessions with context bars on the right (one at 74 % highlighted)" width="512">
 - **Usage · 7 days**: switch between *Projects* and *Models*. Shares are of all tokens, cache included, like the numbers above it; the five largest are shown, the rest as *other*.
-- **Right-click the panel**: refresh, settings, switch language, turn the ⌃⌥U shortcut off or on, open at login, update check on or off, the version, quit.
+- **Right-click the panel**: refresh, settings, language, turn the ⌃⌥U shortcut off or on, open at login, update check on or off, the version, quit.
 - Plan limits refresh every 5 minutes and right after the Mac wakes, sessions and memory every 10 seconds.
 
 ## Claude Code status line
@@ -142,7 +142,7 @@ Opus 5.5 · ctx 74% → /session-handoff · 5h 81% ↘ runs out 17:05 · week 75
 - **Model** and **context fill** come from what Claude Code passes to the command (or the session's transcript when it passes no context size). Blue below the first context warning, amber from it, red from the second (70 % and 85 % by default, the same settings as the panel). Past the first warning it names your handoff skill when one is installed; past the second, without one, `/compact`.
 - **5h** and **week** are the plan limits in the panel's colours (amber from 70 %, red from 90 %), with *runs out …* when the current pace uses a limit up before its reset. A per-model weekly limit joins at 70 %.
 - **It reads the widget's cache and never calls the API.** The running widget writes `~/Library/Application Support/ClaudeUsage/limits.json` after each fetch (every 5 minutes); the status line only reads that file and takes about 15 ms. So **the widget must be running**: without it the line says `limits ? (start ClaudeUsage)`, and limits older than 15 minutes show dim with their age (`· 31 min old`). A limit whose window has reset since then shows `?`.
-- `--no-color` (or the `NO_COLOR` environment variable) prints it without colours. The language follows the widget's CZ / EN setting.
+- `--no-color` (or the `NO_COLOR` environment variable) prints it without colours. The language follows the widget's language setting.
 
 ## More details
 
@@ -155,8 +155,10 @@ Opus 5.5 · ctx 74% → /session-handoff · 5h 81% ↘ runs out 17:05 · week 75
 - `--dump`: print what the widget sees to the terminal, for debugging: sessions, Claude Code usage, memory, *Open at login*, the shortcut, each plan limit with its forecast and daily budget (or the error), and the age of the limits cache `--statusline` reads.
 - `--statusline`: one line for Claude Code's status line, from the JSON Claude Code pipes in and the limits the running widget cached; `--no-color` for plain text ([details](#claude-code-status-line)).
 - `--version`: print the version.
+- `--strings [code]`: the English texts the app shows, one a line; with a language code, that language's translation file with `""` where a text is missing ([translating](Localizations/README.md)).
+- `--check-translations [folder]`: check the translation files (missing, unused or empty texts, placeholders, plural forms); exits 1 on a problem.
 - `--open-at-login on|off|status`: the panel's *Open at login* switch, for scripts. Exits 2 when macOS wants approval in Login Items.
-- `--demo`: the panel and the desktop card with made-up data, for screenshots. Nothing is read from your Mac or sent anywhere, and refresh does nothing. Add `--en` for English this run only (the saved language stays).
+- `--demo`: the panel and the desktop card with made-up data, for screenshots. Nothing is read from your Mac or sent anywhere, and refresh does nothing. Add `--lang <code>` (e.g. `--lang cs`, or `--en`) for a language this run only; the saved one stays.
 
 ```sh
 ~/Applications/ClaudeUsage.app/Contents/MacOS/ClaudeUsage --dump
@@ -249,8 +251,9 @@ Without a handoff skill the widget recommends `/compact` or a new session instea
 | `ClaudeUsageWidget.swift` | The whole app (SwiftUI + AppKit), one file |
 | `build.sh` | Compiles it with `swiftc` for macOS 15 and newer into an ad-hoc signed `ClaudeUsage.app` (notifications need an app bundle) |
 | `install.sh` | Builds, installs to `~/Applications`, starts; `--uninstall` |
+| `Localizations/<code>.json` | One translation each (`cs.json`, …), keyed by the English text; how to add one: [Localizations/README.md](Localizations/README.md) |
 | `.claude/skills/install-widget/SKILL.md` | Install instructions for Claude and other AI assistants |
-| `.github/workflows/build.yml` | CI on every pull request: build, `--version`, `--dump`, demo, `install.sh`, skill and a check for personal paths on macOS 26, then `--version`, `--dump` and demo of the same build on macOS 15 |
+| `.github/workflows/build.yml` | CI on every pull request: build, `--version`, the translation check, `--dump`, demo, `install.sh`, skill and a check for personal paths on macOS 26, then `--version`, the translation check, `--dump` and demo of the same build on macOS 15 |
 | `.github/workflows/release.yml` | On a release: builds the app (macOS 15+, Apple silicon) and attaches `ClaudeUsage-<version>.zip` and its `.sha256` |
 | `.github/workflows/retry-on-missing-runner.yml` | Re-runs a Build or Release run (up to 3 times) when GitHub had no macOS runner for it, so a busy runner pool doesn't fail a build |
 | `CHANGELOG.md` | What changed in each version |
