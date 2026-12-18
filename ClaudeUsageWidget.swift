@@ -209,6 +209,131 @@ enum HandoffSupport {
     }
 }
 
+/// A handoff file and the sessions on both sides of it: the one that wrote it and the one that continued.
+struct Handoff: Identifiable, Equatable {
+    let id: String          // the file's path
+    let title: String
+    let created: Date
+    let cwd: String
+    var source: String?, sourceName: String?   // session id and name of the session that wrote it
+    var next: String?, nextName: String?       // ... and of the first other session that picked it up
+    var fileName: String { (id as NSString).lastPathComponent }
+}
+
+/// Finds handoffs in the folders of open sessions (`<cwd>/.claude/handoffs/*.md`, last 7 days) and links
+/// them to sessions through the transcripts: the session that mentions the file first wrote it (the skill
+/// prints its path), any later session that mentions it (a prompt naming it, or reading it) continues it.
+/// Each transcript is read once and then only what is appended, so a busy session costs little.
+enum HandoffScanner {
+    private struct Entry {
+        var mtime: Date
+        var link: Handoff
+        var read: [String: UInt64] = [:]          // transcript path → bytes already searched
+        var mentions: [String: Date] = [:]        // session id → first mention
+    }
+    nonisolated(unsafe) private static var entries: [String: Entry] = [:]
+    nonisolated(unsafe) private static var names: [String: (Date, String)] = [:]   // transcript path → (mtime, title)
+    private static let iso: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f
+    }()
+
+    static func scan(_ sessions: [SessionInfo], now: Date = Date()) -> [Handoff] {
+        let fm = FileManager.default
+        let projects = fm.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects")
+        let live = Dictionary(sessions.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        var out: [Handoff] = [], seen = Set<String>()
+        for cwd in Set(sessions.map(\.cwd)) {
+            let dir = URL(fileURLWithPath: cwd).appendingPathComponent(".claude/handoffs")
+            let files = ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
+                .filter { $0.pathExtension == "md" }
+                .compactMap { u -> (URL, Date)? in
+                    guard let m = try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                          now.timeIntervalSince(m) < 7 * 86400 else { return nil }
+                    return (u, m)
+                }
+                .sorted { $0.1 > $1.1 }.prefix(10)
+            let transcripts = ((try? fm.contentsOfDirectory(at: projects.appendingPathComponent(SessionScanner.projectDir(for: cwd)),
+                                                            includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
+                .filter { $0.pathExtension == "jsonl" }
+            for (url, mtime) in files {
+                seen.insert(url.path)
+                var e = entries[url.path] ?? Entry(mtime: mtime, link: Handoff(id: url.path, title: title(of: url),
+                                                                               created: created(url, mtime), cwd: cwd))
+                if e.mtime != mtime { e.mtime = mtime; e.link = Handoff(id: url.path, title: title(of: url), created: e.link.created, cwd: cwd,
+                                                                         source: e.link.source, sourceName: e.link.sourceName,
+                                                                         next: e.link.next, nextName: e.link.nextName) }
+                if e.link.next == nil { link(&e, transcripts) }
+                e.link.sourceName = e.link.source.map { live[$0] ?? name(of: projects, cwd, $0) }
+                e.link.nextName = e.link.next.map { live[$0] ?? name(of: projects, cwd, $0) }
+                entries[url.path] = e
+                out.append(e.link)
+            }
+        }
+        entries = entries.filter { seen.contains($0.key) }
+        return out.sorted { $0.created > $1.created }
+    }
+
+    /// Searches what is new in each transcript written since the handoff for its file name.
+    private static func link(_ e: inout Entry, _ transcripts: [URL]) {
+        let needle = Data(e.link.fileName.utf8)
+        for t in transcripts {
+            guard let m = try? t.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                  m >= e.link.created.addingTimeInterval(-120) else { continue }
+            let sid = t.deletingPathExtension().lastPathComponent
+            guard e.mentions[sid] == nil, let h = try? FileHandle(forReadingFrom: t) else { continue }
+            defer { try? h.close() }
+            let from = e.read[t.path] ?? 0
+            try? h.seek(toOffset: from)
+            guard let data = try? h.readToEnd(), let lastNL = data.lastIndex(of: 0x0A) else { continue }
+            let chunk = data[data.startIndex...lastNL]
+            e.read[t.path] = from + UInt64(chunk.count)
+            guard let r = chunk.range(of: needle) else { continue }
+            let start = chunk[..<r.lowerBound].lastIndex(of: 0x0A).map { $0 + 1 } ?? chunk.startIndex
+            let end = chunk[r.upperBound...].firstIndex(of: 0x0A) ?? chunk.endIndex
+            let line = (try? JSONSerialization.jsonObject(with: Data(chunk[start..<end]))) as? [String: Any]
+            e.mentions[sid] = (line?["timestamp"] as? String).flatMap { iso.date(from: $0) } ?? m
+        }
+        let order = e.mentions.sorted { $0.value < $1.value }
+        e.link.source = order.first?.key
+        e.link.next = order.dropFirst().first?.key
+    }
+
+    /// `# Handoff: <title>` (the skill's template) or the first heading, else the file name.
+    private static func title(of url: URL) -> String {
+        guard let h = try? FileHandle(forReadingFrom: url), let d = try? h.read(upToCount: 4096) else { return url.deletingPathExtension().lastPathComponent }
+        try? h.close()
+        let first = String(decoding: d, as: UTF8.self).split(separator: "\n").first { $0.hasPrefix("# ") }
+        guard var t = first.map({ String($0.dropFirst(2)) }) else { return url.deletingPathExtension().lastPathComponent }
+        if t.lowercased().hasPrefix("handoff:") { t = String(t.dropFirst(8)) }
+        return t.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "`", with: "")
+    }
+
+    /// The skill names files `YYYY-MM-DD-HHMMSS-<slug>.md`; otherwise the file's modification time.
+    private static func created(_ url: URL, _ mtime: Date) -> Date {
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd-HHmmss"; f.locale = Locale(identifier: "en_US_POSIX")
+        return f.date(from: String(url.lastPathComponent.prefix(17))) ?? mtime
+    }
+
+    /// A closed session's name: the last title in its transcript (set by you, the app or Claude Code).
+    private static func name(of projects: URL, _ cwd: String, _ sid: String) -> String {
+        let url = projects.appendingPathComponent("\(SessionScanner.projectDir(for: cwd))/\(sid).jsonl")
+        let m = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+        if let n = names[url.path], n.0 == m { return n.1 }
+        var found = String(sid.prefix(8))
+        if let data = try? Data(contentsOf: url, options: .mappedIfSafe) {
+            for key in ["customTitle", "agentName", "aiTitle"] {
+                guard let r = data.range(of: Data("\"\(key)\":\"".utf8), options: .backwards) else { continue }
+                let start = data[..<r.lowerBound].lastIndex(of: 0x0A).map { $0 + 1 } ?? data.startIndex
+                let end = data[r.upperBound...].firstIndex(of: 0x0A) ?? data.endIndex
+                if let o = (try? JSONSerialization.jsonObject(with: Data(data[start..<end]))) as? [String: Any],
+                   let t = o[key] as? String, !t.isEmpty { found = t; break }
+            }
+        }
+        names[url.path] = (m, found)
+        return found
+    }
+}
+
 /// What to do about a session's full context: hand off when a handoff skill is there, else /compact.
 func contextAdvice(_ s: SessionInfo) -> String {
     let urgent = s.contextLevel >= 2
@@ -630,6 +755,8 @@ final class UsageStore: ObservableObject {
     @Published var updated: Date?
     @Published var error: String?
     @Published var sessions: [SessionInfo] = []
+    /// Handoffs in the open sessions' folders, newest first, with the sessions they link.
+    @Published var handoffs: [Handoff] = []
     @Published var sessionsOpen = false
     @Published var openSessions = Set<String>()
     /// What a copy button just put on the clipboard (it shows "Copied" for a moment).
@@ -815,9 +942,11 @@ final class UsageStore: ObservableObject {
         scanningSessions = true
         Task.detached {
             let list = SessionScanner.scan()
+            let handoffs = HandoffScanner.scan(list)
             await MainActor.run {
                 self.sessionAlerts(list)
                 self.sessions = list; self.scanningSessions = false
+                if self.handoffs != handoffs { self.handoffs = handoffs }
             }
         }
     }
@@ -3191,11 +3320,18 @@ struct Main {
             let scanStart = Date()
             let local = LocalScanner.scan()
             print(String(format: "log scan %.2f s", Date().timeIntervalSince(scanStart)))
-            for x in SessionScanner.scan() {
+            let sessions = SessionScanner.scan()
+            for x in sessions {
                 print("\(x.status)\t\(x.name)\t\(x.folder)\tup \(duration(Date().timeIntervalSince(x.startedAt)))\t\(compact(local.perSession[x.id] ?? 0)) tok\t\(x.subagents.count) agents\tctx \(compact(x.context.tokens))/\(compact(x.context.limit)) \(Int(x.contextPercent))% ttl \(Int(x.context.cacheTTL/60))m\(x.cacheExpired ? " EXPIRED" : "")")
                 for a in x.subagents.prefix(3) {
                     print("    \(a.running ? "RUN" : "done")\t\(a.description)\t\(a.model)\t\(a.start.map { duration((a.end ?? $0).timeIntervalSince($0)) } ?? "-")\t\(compact(a.tokens)) tok\t\(a.toolCalls) tools")
                 }
+            }
+            let hs = Date()
+            let handoffs = HandoffScanner.scan(sessions)
+            print(String(format: "handoffs (%.2f s):", Date().timeIntervalSince(hs)))
+            for h in handoffs {
+                print("  \(h.fileName)\t\(h.title)\n    from \(h.sourceName ?? "?") → \(h.nextName ?? "not picked up yet")")
             }
             print("today \(compact(local.todayTokens)) tok, week \(compact(local.weekTokens))")
             print("7 days by project: " + local.byProject.prefix(8).map { "\($0.id) \(compact($0.tokens))" }.joined(separator: ", "))
