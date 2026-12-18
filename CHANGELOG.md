@@ -8,6 +8,7 @@ The version lives in `appVersion` at the top of `ClaudeUsageWidget.swift`; `buil
 - **More languages, one file each.** The app is written in English, and every other language is a file `Localizations/<code>.json` keyed by the English text, with plural forms where a language needs them. Czech moved into `cs.json`. Adding a language takes one file and no code: see [Localizations/README.md](Localizations/README.md).
 - **Language menu**: the CZ / EN button in the panel header is now a globe menu with every language the app has, and Settings → General → Language a picker with *System* (the default: your system language when the widget has it, else English). The panel's right-click menu has it too. An earlier CZ / EN choice is kept.
 - Dates and times follow the chosen language with your region's conventions.
+- **German, French, Spanish, Brazilian Portuguese and Italian** translations, alongside English and Czech. They were written with Claude and checked for fit in the panel, settings and desktop card; corrections from native speakers are welcome as pull requests.
 - `--lang <code>` runs the app in a language without saving it (`--en` still works). `--strings [code]` prints the texts to translate, or a language's file with the missing ones empty; `--check-translations` checks every file (missing, unused or empty texts, placeholders, plural forms), and CI runs it.
 
 ### Changed

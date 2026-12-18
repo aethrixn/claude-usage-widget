@@ -24,7 +24,7 @@
 
 The menu bar icon shows the current 5-hour session limit in % and the number of Claude Code sessions working right now (or the weekly limit, both, or just the icon: your choice in the settings). Click it, or press **⌃⌥U** anywhere, to open a Liquid Glass panel with the details.
 
-> 🌐 **Languages:** English, Czech. The widget follows your system language when it has it, English otherwise; pick another in the globe menu in the panel header or in Settings → General. **Help translate it:** a language is one JSON file, see [Localizations/README.md](Localizations/README.md).
+> 🌐 **Languages:** English, Czech, German, French, Spanish, Brazilian Portuguese and Italian. The widget follows your system language when it has it, English otherwise; pick another in the globe menu in the panel header or in Settings → General. **Help translate it:** a language is one JSON file, see [Localizations/README.md](Localizations/README.md).
 
 ## Features
 
@@ -103,7 +103,7 @@ Quit with the power button in the panel (desktop mode: right-click → *Quit wid
 
 ## Using it
 
-- **Panel**: click the ✳ icon or press **⌃⌥U**. Header buttons: refresh, settings, notifications on/off, CZ / EN, quit.
+- **Panel**: click the ✳ icon or press **⌃⌥U**. Header buttons: refresh, settings, notifications on/off, language (🌐), quit.
 - **Reading the weekly limit**: the ring is what you used, the red line under it (if any) is when it runs out at the pace of the last 24 hours, and *≈ 13% a day to last* is what is left divided by the days to the reset (62 % left, 4.6 days → about 13 % a day). It is amber when the last 24 hours used more than that, which is the same pace that makes the forecast say the limit runs out early. In the last day before the reset it says what is left instead, e.g. *62% left until reset*. The desktop card shows it at medium and large size as *≈ 13% a day*.
 - **Settings** (the gear, or right-click → *Settings…*):
   - *Menu bar*: the session limit, the weekly limit, both (`27 · 38%`) or just the icon, and the number of working sessions (●2) on or off. The preview above shows what you'll get. Warnings (▲ memory, ⚠︎ limit) show in every mode.
@@ -251,7 +251,7 @@ Without a handoff skill the widget recommends `/compact` or a new session instea
 | `ClaudeUsageWidget.swift` | The whole app (SwiftUI + AppKit), one file |
 | `build.sh` | Compiles it with `swiftc` for macOS 15 and newer into an ad-hoc signed `ClaudeUsage.app` (notifications need an app bundle) |
 | `install.sh` | Builds, installs to `~/Applications`, starts; `--uninstall` |
-| `Localizations/<code>.json` | One translation each (`cs.json`, …), keyed by the English text; how to add one: [Localizations/README.md](Localizations/README.md) |
+| `Localizations/<code>.json` | One translation each (`cs.json`, `de.json`, `fr.json`, `es.json`, `pt-BR.json`, `it.json`), keyed by the English text; how to add one: [Localizations/README.md](Localizations/README.md) |
 | `.claude/skills/install-widget/SKILL.md` | Install instructions for Claude and other AI assistants |
 | `.github/workflows/build.yml` | CI on every pull request: build, `--version`, the translation check, `--dump`, demo, `install.sh`, skill and a check for personal paths on macOS 26, then `--version`, the translation check, `--dump` and demo of the same build on macOS 15 |
 | `.github/workflows/release.yml` | On a release: builds the app (macOS 15+, Apple silicon) and attaches `ClaudeUsage-<version>.zip` and its `.sha256` |
