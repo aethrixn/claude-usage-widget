@@ -4369,6 +4369,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             popover.close()
         }
         store.refreshSessions()
+        store.refreshOnOpen()
         let rect: NSRect
         if fromKeyboard {
             rect = lastIconRect ?? fallbackIconRect(button)
