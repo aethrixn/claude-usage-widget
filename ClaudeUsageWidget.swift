@@ -2068,7 +2068,7 @@ struct Bar: View {
                     Label(text, systemImage: "exclamationmark.triangle.fill").labelStyle(TightLabel())
                         .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(usageColor(90))
                 } else if showForecast, let b = dailyBudget(item) {
-                    BudgetLine(budget: b, size: 10.5, muted: .primary.opacity(0.55))
+                    BudgetLine(budget: b, size: 10.5, muted: .primary.opacity(0.6))
                 }
                 Text("\(Int(item.percent)) %").font(.system(size: 11.5, weight: .semibold, design: .rounded))
             }
@@ -2589,7 +2589,7 @@ struct DeskRing: View {
                         .foregroundStyle(short ? AnyShapeStyle(usageColor(90)) : AnyShapeStyle(Color.white.opacity(0.65)))
                         .labelStyle(TightLabel())
                 }
-                if showForecast, showBudget, let b = dailyBudget(item) { BudgetLine(budget: b, size: 9.5, muted: .white.opacity(0.6), short: true) }
+                if showForecast, showBudget, let b = dailyBudget(item) { BudgetLine(budget: b, size: 10, muted: .white.opacity(0.65), short: true) }
             }
             .lineLimit(1).minimumScaleFactor(0.75)
         }
