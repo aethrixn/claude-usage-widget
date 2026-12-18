@@ -147,6 +147,11 @@ struct SessionInfo: Identifiable {
     let startedAt: Date, updatedAt: Date
     var subagents: [SubagentInfo]
     var context = ContextInfo()
+    /// Where it runs: "cli", "claude-desktop", ... (`entrypoint` in the session file).
+    var entrypoint = ""
+    /// The slash command of a handoff skill this session can use (e.g. /session-handoff), if one is installed.
+    var handoffCommand: String?
+    var isDesktop: Bool { entrypoint.contains("desktop") }
 
     var contextPercent: Double { context.limit > 0 ? Double(context.tokens) / Double(context.limit) * 100 : 0 }
     /// 0 below the first context warning, 1 from the first, 2 from the second.
@@ -176,6 +181,44 @@ struct ContextInfo {
 func contextLimit(for model: String) -> Int {
     if let w = ClaudeSettings.autoCompactWindow(for: model) { return w }
     return model.contains("haiku") ? 200_000 : 1_000_000
+}
+
+/// Handing a full session over to a fresh one. A handoff skill (a skill whose folder name contains
+/// "handoff", e.g. session-handoff) writes the state to `.claude/handoffs/*.md`; a new session reads it.
+enum HandoffSupport {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var cache: [String: (Date, String?)] = [:]   // cwd → (checked, command)
+
+    /// `/<skill>` for a handoff skill in the project (`<cwd>/.claude/skills`) or the user's
+    /// `~/.claude/skills`; nil when none is installed. Checked at most once a minute per folder.
+    static func command(cwd: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        if let c = cache[cwd], Date().timeIntervalSince(c.0) < 60 { return c.1 }
+        let fm = FileManager.default
+        let dirs = [URL(fileURLWithPath: cwd).appendingPathComponent(".claude/skills"),
+                    fm.homeDirectoryForCurrentUser.appendingPathComponent(".claude/skills")]
+        var found: String?
+        for d in dirs where found == nil {
+            let names = ((try? fm.contentsOfDirectory(atPath: d.path)) ?? [])
+                .filter { $0.lowercased().contains("handoff") && fm.fileExists(atPath: d.appendingPathComponent("\($0)/SKILL.md").path) }
+            found = names.first { $0 == "session-handoff" } ?? names.first { $0 == "handoff" } ?? names.sorted().first
+        }
+        let cmd = found.map { "/" + $0 }
+        cache[cwd] = (Date(), cmd)
+        return cmd
+    }
+}
+
+/// What to do about a session's full context: hand off when a handoff skill is there, else /compact.
+func contextAdvice(_ s: SessionInfo) -> String {
+    let urgent = s.contextLevel >= 2
+    if let cmd = s.handoffCommand {
+        return urgent ? tr("Teď je čas na \(cmd) a novou session.", "Time for \(cmd) and a new session.")
+                      : tr("Po tomhle kroku předej práci přes \(cmd) a pokračuj v nové session.",
+                           "After this step, hand off with \(cmd) and carry on in a new session.")
+    }
+    return urgent ? tr("Blíží se auto-compact. Zadej /compact, nebo začni novou session.", "Auto-compact is close. Run /compact or start a new session.")
+                  : tr("Na nový úkol je lepší nová session (nebo /compact).", "A new task is better in a new session (or /compact).")
 }
 
 /// The parts of Claude Code's `~/.claude/settings.json` the widget uses, re-read when the file changes.
@@ -235,7 +278,9 @@ enum SessionScanner {
                                    status: o["status"] as? String ?? "?", kind: o["kind"] as? String ?? "",
                                    startedAt: ms("startedAt"), updatedAt: ms("updatedAt"),
                                    subagents: subagents(in: subDir),
-                                   context: context(of: home.appendingPathComponent("projects/\(projectDir(for: cwd))/\(sid).jsonl"))))
+                                   context: context(of: home.appendingPathComponent("projects/\(projectDir(for: cwd))/\(sid).jsonl")),
+                                   entrypoint: o["entrypoint"] as? String ?? "",
+                                   handoffCommand: HandoffSupport.command(cwd: cwd)))
         }
         let rank = ["busy": 0, "shell": 1]
         return out.sorted { (rank[$0.status] ?? 2, -$0.updatedAt.timeIntervalSince1970) < (rank[$1.status] ?? 2, -$1.updatedAt.timeIntervalSince1970) }
@@ -754,10 +799,7 @@ final class UsageStore: ObservableObject {
             for level in [1, 2] where s.contextLevel >= level {
                 Notifier.shared.send(.context, key: "ctx-\(s.id)-\(level)",
                                      title: tr("Kontext \(s.name): \(Int(s.contextPercent)) %", "Context \(s.name): \(Int(s.contextPercent))%"),
-                                     body: level == 2 ? tr("Blíží se auto-compact. Zadej /compact, nebo začni novou session.",
-                                                        "Auto-compact is close. Run /compact or start a new session.")
-                                                   : tr("Na nový úkol je lepší nová session (nebo /compact).",
-                                                        "A new task is better in a new session (or /compact)."))
+                                     body: contextAdvice(s))
             }
         }
         lastStatus = Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0.status) })
@@ -821,8 +863,7 @@ final class UsageStore: ObservableObject {
         for s in sessions {
             if s.contextLevel >= 1 {
                 out.append(Tip(id: "ctx-\(s.id)", icon: "rectangle.stack.badge.minus",
-                               text: tr("\(s.name): kontext \(Int(s.contextPercent)) % – na nový úkol nová session, jinak /compact.",
-                                       "\(s.name): context \(Int(s.contextPercent))% – new task, new session; otherwise /compact."),
+                               text: tr("\(s.name): kontext \(Int(s.contextPercent)) %. ", "\(s.name): context \(Int(s.contextPercent))%. ") + contextAdvice(s),
                                urgent: s.contextLevel >= 2))
             }
         }
