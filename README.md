@@ -17,7 +17,7 @@
 </div>
 
 - **Know before you hit a limit.** Your 5-hour and weekly limits sit in the menu bar, with a forecast of whether they last until the reset at your current pace, and a notification before you run out.
-- **See what Claude Code is doing.** Open sessions with their status, context fill and cache state, and where this week's tokens went, by project and model.
+- **See what Claude Code is doing.** Open sessions with their status and context fill, a nudge to [hand off](#handoffs) or `/compact` before the context runs out, and where this week's tokens went, by project and model.
 - **Nothing to set up.** It uses the Claude Code login you already have: no API key, no extra account, nothing to host. [Paste one line into Claude Code](#let-claude-install-it) and it installs itself.
 
 🔒 Everything stays on your Mac. The widget makes two kinds of network request: the plan limits from Anthropic's API and a daily update check on GitHub ([details](#where-the-data-comes-from)).
