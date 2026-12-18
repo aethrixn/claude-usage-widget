@@ -40,6 +40,15 @@ jobs:
           kill -0 "$pid"   # still running: it didn't crash on launch
           kill "$pid"
 
+      - name: Pack the app for the macOS 15 run
+        run: ditto -c -k --keepParent ClaudeUsage.app ClaudeUsage.zip   # ditto keeps the signature
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClaudeUsage-app
+          path: ClaudeUsage.zip
+          retention-days: 3
+
       - name: install.sh installs and uninstalls
         run: |
           ./install.sh --dest "$RUNNER_TEMP/apps" --no-open
@@ -61,3 +70,35 @@ jobs:
             echo "::error::A /Users/<name> path is committed; use ~ or \$HOME instead."
             exit 1
           fi
+
+  # The app is built once on macOS 26 (above) and has to run on macOS 15 too.
+  run-on-macos-15:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ClaudeUsage-app
+
+      - name: Unpack
+        run: |
+          sw_vers
+          sw_vers -productVersion | grep -q '^15\.'   # really macOS 15, not a newer image
+          ditto -x -k ClaudeUsage.zip .
+          codesign --verify --strict ClaudeUsage.app
+          test "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' ClaudeUsage.app/Contents/Info.plist)" = "15.0"
+
+      - name: Version
+        run: ClaudeUsage.app/Contents/MacOS/ClaudeUsage --version | grep '^Claude usage widget '
+
+      - name: Dump (no Claude Code login here, so plan limits report an error)
+        run: ClaudeUsage.app/Contents/MacOS/ClaudeUsage --dump
+
+      - name: Demo starts and keeps running
+        run: |
+          ClaudeUsage.app/Contents/MacOS/ClaudeUsage --demo --en &
+          pid=$!
+          sleep 10
+          kill -0 "$pid"   # still running: it didn't crash on launch
+          kill "$pid"
