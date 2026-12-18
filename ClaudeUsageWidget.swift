@@ -522,10 +522,13 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let c = UNUserNotificationCenter.current()
         c.delegate = self
         c.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        registerCategories()
     }
 
     /// Fires at most once per `key` (persisted, so restarts don't repeat alerts).
-    func send(_ kind: AlertKind, key: String? = nil, title: String, body: String) {
+    /// `session`: the session it is about (clicking the notification shows it in the panel).
+    /// `copy`: a command the notification offers to copy, e.g. /session-handoff.
+    func send(_ kind: AlertKind, key: String? = nil, title: String, body: String, session: String? = nil, copy: String? = nil) {
         guard enabled, isOn(kind), !isQuiet() else { return }
         if let key {
             // oldest first, so trimming to 300 drops the oldest keys (a Set kept a random 300 and
@@ -535,7 +538,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             fired.append(key)
             defaults.set(Array(fired.suffix(300)), forKey: "firedAlerts")
         }
-        deliver(title: title, body: body)
+        deliver(title: title, body: body, session: session, copy: copy)
     }
 
     /// Lets once-only alerts fire again, e.g. a session's context warnings after /compact shrank it.
@@ -546,10 +549,33 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         if fired.count != before { defaults.set(fired, forKey: "firedAlerts") }
     }
 
-    private func deliver(title: String, body: String) {
+    /// Clicking a notification, or its "Show the session" button: open the panel on that session.
+    var onShowSession: (@MainActor (String?) -> Void)?
+    private var copyCommands: Set<String> = []   // commands with a registered "Copy <command>" category
+
+    /// Categories give a notification its buttons. One per command, so the button can name it.
+    private func registerCategories() {
+        let show = UNNotificationAction(identifier: "show", title: tr("Ukázat session", "Show the session"))
+        var cats: Set<UNNotificationCategory> = [UNNotificationCategory(identifier: "session", actions: [show], intentIdentifiers: [])]
+        for cmd in copyCommands {
+            let copy = UNNotificationAction(identifier: "copy", title: tr("Zkopírovat \(cmd)", "Copy \(cmd)"))
+            cats.insert(UNNotificationCategory(identifier: "copy:" + cmd, actions: [copy, show], intentIdentifiers: []))
+        }
+        UNUserNotificationCenter.current().setNotificationCategories(cats)
+    }
+
+    private func deliver(title: String, body: String, session: String? = nil, copy: String? = nil) {
         if inBundle {
             let c = UNMutableNotificationContent()
             c.title = title; c.body = body; c.sound = .default
+            if let copy {
+                if !copyCommands.contains(copy) { copyCommands.insert(copy); registerCategories() }
+                c.categoryIdentifier = "copy:" + copy
+                c.userInfo["copy"] = copy
+            } else if session != nil {
+                c.categoryIdentifier = "session"
+            }
+            if let session { c.userInfo["session"] = session }
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil))
         } else {
             let esc = { (x: String) in x.replacingOccurrences(of: "\\", with: "").replacingOccurrences(of: "\"", with: "'") }
@@ -558,6 +584,22 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             p.arguments = ["-e", "display notification \"\(esc(body))\" with title \"\(esc(title))\""]
             try? p.run()
         }
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
+        let info = response.notification.request.content.userInfo
+        let action = response.actionIdentifier
+        let session = info["session"] as? String, copy = info["copy"] as? String
+        Task { @MainActor in
+            if action == "copy", let copy {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(copy, forType: .string)
+            } else if action == "show" || action == UNNotificationDefaultActionIdentifier {
+                Notifier.shared.onShowSession?(session)
+            }
+        }
+        completionHandler()
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
@@ -789,7 +831,8 @@ final class UsageStore: ObservableObject {
                 if worked >= Notifier.shared.finishedAfter {
                     Notifier.shared.send(.finished, title: tr("\(s.name) čeká na tebe", "\(s.name) is waiting for you"),
                                          body: tr("Session v \(s.folder) dokončila práci po \(duration(worked)).",
-                                                  "Session in \(s.folder) finished after \(duration(worked))."))
+                                                  "Session in \(s.folder) finished after \(duration(worked))."),
+                                         session: s.id)
                 }
             }
             // context shrank below the warnings (/compact, auto-compact): warn again when it fills up
@@ -799,7 +842,7 @@ final class UsageStore: ObservableObject {
             for level in [1, 2] where s.contextLevel >= level {
                 Notifier.shared.send(.context, key: "ctx-\(s.id)-\(level)",
                                      title: tr("Kontext \(s.name): \(Int(s.contextPercent)) %", "Context \(s.name): \(Int(s.contextPercent))%"),
-                                     body: contextAdvice(s))
+                                     body: contextAdvice(s), session: s.id, copy: s.handoffCommand)
             }
         }
         lastStatus = Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0.status) })
@@ -2814,6 +2857,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         UsageStore.restoreLoginItem()
         store.setLaunchAtLoginState()
         Notifier.shared.setUp()
+        Notifier.shared.onShowSession = { [weak self] sid in self?.showSession(sid) }
         memBag = store.objectWillChange.sink { [weak self] _ in
             DispatchQueue.main.async { self?.syncMemoryWindow() }
         }
@@ -2863,6 +2907,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc func togglePopover() { showOrHidePopover(fromKeyboard: false) }
+
+    /// From a notification: open the panel with the session (if any) unfolded.
+    func showSession(_ id: String?) {
+        if let id, store.sessions.contains(where: { $0.id == id }) {
+            store.sessionsOpen = true
+            store.openSessions.insert(id)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        guard statusItem != nil else { window?.makeKeyAndOrderFront(nil); return }   // --desktop
+        if !(popover.isShown && popover.contentViewController?.view.window?.isVisible == true) {
+            showOrHidePopover(fromKeyboard: true)
+        }
+    }
 
     /// When the last close began. NSPopover reports isShown until its closing animation ends, while the
     /// panel is already gone from the screen.
