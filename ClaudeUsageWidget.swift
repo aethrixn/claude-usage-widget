@@ -2549,7 +2549,8 @@ struct DeskLimits: View {
                     .lineLimit(3).fixedSize(horizontal: false, vertical: true)
             } else {
                 HStack(alignment: .top, spacing: 8) {
-                    ForEach(rings) { DeskRing(item: $0, showForecast: store.error == nil) }
+                    // the daily budget only where the card is wide enough (medium and large)
+                    ForEach(rings) { DeskRing(item: $0, showForecast: store.error == nil, showBudget: store.deskSize.width >= 400) }
                 }.opacity(store.error == nil ? 1 : 0.45)
                 if let e = store.error {
                     Label(e, systemImage: "exclamationmark.triangle.fill").labelStyle(TightLabel())
@@ -2564,6 +2565,7 @@ struct DeskLimits: View {
 struct DeskRing: View {
     let item: LimitItem
     var showForecast = true
+    var showBudget = false
     var body: some View {
         VStack(spacing: 5) {
             ZStack {
@@ -2587,6 +2589,7 @@ struct DeskRing: View {
                         .foregroundStyle(short ? AnyShapeStyle(usageColor(90)) : AnyShapeStyle(Color.white.opacity(0.6)))
                         .labelStyle(TightLabel())
                 }
+                if showForecast, showBudget, let b = dailyBudget(item) { BudgetLine(budget: b, size: 9.5, muted: .white.opacity(0.6), short: true) }
             }
             .lineLimit(1).minimumScaleFactor(0.75)
         }
